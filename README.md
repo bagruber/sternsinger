@@ -28,10 +28,11 @@ js/
   groups.js      Gebietsfarben, Tagesfarben, Halbtage (die Gruppen selbst sind Daten)
   saves.js       Dialog für Speicherstände und Zurücksetzen im Admin
   brush.js       Pinsel für Finger und Maus
+  fog.js         Schleier über allem, was nicht zum Gebiet der Gruppe gehört
   map-util.js    nur zeichnen, was im Bild ist; Treffer unter dem Pinsel
   app.js, admin.js, dashboard.js   je eine Seite
 api/index.php    die ganze API, eine Datei
-data/buildings.geojson   6.980 Gebäude aus OpenStreetMap
+data/buildings.geojson   7.026 Gebäude aus OpenStreetMap
 test/            Tests gegen die echte API
 dev/config.php   Schlüssel für lokal
 ```
@@ -138,3 +139,15 @@ node scripts/fetch-buildings.mjs
 Holt alle Gebäude im Stadtgebiet aus OpenStreetMap. **Nicht zwischen
 Einteilung und Aktion**: Zuweisungen hängen an den OSM-IDs, und was in OSM
 inzwischen neu gezeichnet wurde, verlöre sein Gebiet.
+
+Ein kleines Stück gehört zum Sternsingergebiet, liegt aber in der Gemeinde
+Wang: Wittibsmühle, Normstahlstraße und die ersten Häuser der Mauerner
+Straße. Dafür gibt es eine Sonderregel:
+
+```bash
+node scripts/add-wang-pocket.mjs
+```
+
+Das Skript hängt nur an, was fehlt, und fasst vorhandene Einträge nicht an.
+Es ist deshalb auch nach der Einteilung unbedenklich. Nach einem
+`fetch-buildings.mjs` muss es erneut laufen.
