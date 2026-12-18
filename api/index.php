@@ -141,13 +141,17 @@ function db(): PDO
             data     TEXT NOT NULL                   -- JSON, see division()
         );
         CREATE TABLE IF NOT EXISTS groups (
-            name TEXT PRIMARY KEY,
-            slot INTEGER NOT NULL                    -- place in the list; the client picks the colour by it
+            name  TEXT PRIMARY KEY,                  -- the key in every other table; never changes
+            slot  INTEGER NOT NULL,                  -- place in the list; the client picks the colour by it
+            label TEXT                               -- what people read; NULL = same as name
         ) WITHOUT ROWID;
         SQL);
     // Databases from before 18.12.2026 have a log without the device's time.
     if (!$db->query("SELECT 1 FROM pragma_table_info('log') WHERE name = 'client_at'")->fetchColumn()) {
         $db->exec('ALTER TABLE log ADD COLUMN client_at TEXT');
+    }
+    if ($hadGroups && !$db->query("SELECT 1 FROM pragma_table_info('groups') WHERE name = 'label'")->fetchColumn()) {
+        $db->exec('ALTER TABLE groups ADD COLUMN label TEXT');
     }
     if (!$hadGroups) {
         // A new database starts with the groups of 2026; the admin page changes the list.
@@ -311,7 +315,7 @@ function apply(array $op, string $now): void
         case 'group':
             // slot null takes the group off the list. Its buildings, marks and amounts stay
             // as they are; the admin page frees the buildings in the same batch.
-            $name = text($op, 'name', 40);
+            $name = text($op, 'name');
             if ($name !== trim($name) || preg_match('/^·|\|/u', $name)) throw new Invalid('name invalid');
             $slot = $op['slot'] ?? null;
             if ($slot === null) {
@@ -319,8 +323,11 @@ function apply(array $op, string $now): void
                 break;
             }
             if (!is_int($slot) || $slot < 0 || $slot > 99) throw new Invalid('slot invalid');
-            db()->prepare('INSERT INTO groups (name, slot) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET slot = excluded.slot')
-                ->execute([$name, $slot]);
+            // Renaming changes the label only, so nothing that points at the group can go stale.
+            $label = optionalText($op, 'label', 40);
+            db()->prepare('INSERT INTO groups (name, slot, label) VALUES (?, ?, ?)
+                           ON CONFLICT (name) DO UPDATE SET slot = excluded.slot, label = excluded.label')
+                ->execute([$name, $slot, $label === $name ? null : $label]);
             break;
     }
 }
@@ -366,7 +373,10 @@ function state(): array
     $annotations = $db->query('SELECT building_id, group_id, day, period, color, is_attention FROM annotations')->fetchAll();
     foreach ($annotations as &$a) $a['is_attention'] = (bool) $a['is_attention'];
     return [
-        'groups' => array_map(fn($g) => ['name' => $g['name'], 'slot' => (int) $g['slot']], $db->query('SELECT name, slot FROM groups ORDER BY slot, name')->fetchAll()),
+        'groups' => array_map(
+            fn($g) => ['name' => $g['name'], 'slot' => (int) $g['slot'], 'label' => $g['label'] ?? $g['name']],
+            $db->query('SELECT name, slot, label FROM groups ORDER BY slot, name')->fetchAll()
+        ),
         'buildings' => $buildings,
         'annotations' => $annotations,
         'access' => $db->query('SELECT group_id, granted_group_id FROM group_access')->fetchAll(),
@@ -434,8 +444,11 @@ function loadSave(int $id, string $role): void
     $db->exec('DELETE FROM groups');
     $db->exec('DELETE FROM buildings');
     $db->exec('DELETE FROM group_access');
-    $group = $db->prepare('INSERT INTO groups (name, slot) VALUES (?, ?)');
-    foreach ($data['groups'] as $g) $group->execute([$g['name'], $g['slot']]);
+    $group = $db->prepare('INSERT INTO groups (name, slot, label) VALUES (?, ?, ?)');
+    foreach ($data['groups'] as $g) {
+        $label = $g['label'] ?? $g['name'];
+        $group->execute([$g['name'], $g['slot'], $label === $g['name'] ? null : $label]);
+    }
     $building = $db->prepare('INSERT INTO buildings (building_id, group_id, is_priority, inhabited, note, updated_at) VALUES (?, ?, ?, ?, ?, ?)');
     foreach ($data['buildings'] as $b) {
         $building->execute([$b['building_id'], $b['group_id'], (int) $b['is_priority'], $b['inhabited'] === null ? null : (int) $b['inhabited'], $b['note'], $now]);

@@ -35,7 +35,7 @@
  *   | {op:"unmark", building_id:string, group_id:string}
  *   | {op:"access", group_id:string, granted_group_id:string, value:boolean}
  *   | {op:"amount", group_id:string, day:number, period:string, amount_cents:number, notes:string|null}
- *   | {op:"group", name:string, slot:number|null}
+ *   | {op:"group", name:string, slot:number|null, label?:string}
  * } Op
  */
 
@@ -44,7 +44,8 @@ const CACHE = "stateCache";
 const MAX_BATCH_CHARS = 400_000;
 
 export const state = {
-  /** @type {{name:string, slot:number}[]} in list order; slot null in an op = not on the list */
+  /** @type {{name:string, slot:number, label:string}[]} in list order. `name` is the key
+   *  everywhere and never changes, `label` is what people read. slot null in an op = not on the list */
   groups: [],
   /** @type {Map<string, BuildingFacts>} */
   buildings: new Map(),
@@ -115,7 +116,7 @@ function apply(op) {
       break;
     case "group":
       state.groups = state.groups.filter(g => g.name !== op.name);
-      if (op.slot !== null) state.groups.push({ name: op.name, slot: op.slot });
+      if (op.slot !== null) state.groups.push({ name: op.name, slot: op.slot, label: op.label?.trim() || op.name });
       state.groups.sort((a, b) => a.slot - b.slot || a.name.localeCompare(b.name));
       break;
   }
@@ -185,8 +186,10 @@ function inverse(op) {
       const old = state.amounts.get(amountKey(op.group_id, op.day, op.period));
       return [{ ...op, amount_cents: old?.amount_cents ?? 0, notes: old?.notes ?? null }];
     }
-    case "group":
-      return [{ op: "group", name: op.name, slot: state.groups.find(g => g.name === op.name)?.slot ?? null }];
+    case "group": {
+      const old = state.groups.find(g => g.name === op.name);
+      return [old ? { op: "group", ...old } : { op: "group", name: op.name, slot: null }];
+    }
   }
 }
 
@@ -264,7 +267,8 @@ export function drain() {
 
 // ─── Loading ─────────────────────────────────────────────────────────────────
 function fill(rows) {
-  state.groups = rows.groups ?? [];   // ?? []: a state cached before groups were stored
+  // ?? []: a state cached before groups were stored; label: one cached before they could be renamed
+  state.groups = (rows.groups ?? []).map(g => ({ ...g, label: g.label ?? g.name }));
   state.buildings = new Map(rows.buildings.map(({ building_id, ...f }) => [building_id, f]));
   state.annotations = new Map(rows.annotations.map(a => [annKey(a.building_id, a.group_id), a]));
   state.access = new Set(rows.access.map(a => `${a.group_id}|${a.granted_group_id}`));

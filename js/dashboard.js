@@ -1,7 +1,7 @@
 // js/dashboard.js — read+write aggregate view across all groups.
 import { state, facts, amountKey, commit, load, useKey, roleOf, fetchExport } from "./store.js";
 import { loadBuildings, isInhabited } from "./buildings.js";
-import { groupNames, DAYS, PERIODS } from "./groups.js";
+import { groupNames, groupLabel, DAYS, PERIODS } from "./groups.js";
 import { setupSyncChip } from "./sync-chip.js";
 import { askForKey, downloadJson } from "./ui.js";
 
@@ -51,7 +51,7 @@ function makePill(text, active, color, onClick) {
 }
 function renderFilters() {
   renderPills("filter-day", DAYS.map(d => ({ id: String(d.n), label: d.label, color: d.color })), "day");
-  renderPills("filter-group", groupNames().map(g => ({ id: g, label: g })), "group");
+  renderPills("filter-group", groupNames().map(g => ({ id: g, label: groupLabel(g) })), "group");
   renderPills("filter-period", PERIODS, "period");
 }
 
@@ -141,7 +141,7 @@ function renderMobileProgress() {
     item.className = "mp-item";
     item.innerHTML = `
       <div class="mp-row">
-        <div class="mp-label">${escapeHtml(g)}</div>
+        <div class="mp-label">${escapeHtml(groupLabel(g))}</div>
         <div class="mp-num">${painted}/${assigned}</div>
         <div class="mp-pct">${pct}%</div>
       </div>
@@ -164,7 +164,7 @@ function renderMobileMoney() {
     item.className = "mp-item";
     item.innerHTML = `
       <div class="mp-row">
-        <div class="mp-label">${escapeHtml(g)}</div>
+        <div class="mp-label">${escapeHtml(groupLabel(g))}</div>
         <div class="mp-num mp-money">${formatEuro(cents)}</div>
       </div>
       <div class="mp-bar"><div class="mp-fill mp-money-fill" style="width:${pct}%"></div></div>
@@ -187,7 +187,7 @@ function renderSummary(rows) {
 }
 
 function renderStats(rows) {
-  fillTable("stats-by-group", groupNames().map(g => [g, rows.filter(r => r.group_id === g).length]));
+  fillTable("stats-by-group", groupNames().map(g => [groupLabel(g), rows.filter(r => r.group_id === g).length]));
   fillTable("stats-by-day", DAYS.map(d => [d.label, rows.filter(r => r.day === d.n).length, d.color]));
   fillTable("stats-by-period", PERIODS.map(p => [p.label, rows.filter(r => r.period === p.id).length]));
 }
@@ -226,11 +226,11 @@ function renderSpecialList(rows) {
     const a = marks.get(id);
     const li = document.createElement("li");
     const periodTxt = a?.period === "morning" ? " VM" : a?.period === "afternoon" ? " NM" : "";
-    const mark = a ? ` · ! von ${escapeHtml(a.group_id)}, Tag ${a.day}${periodTxt}` : "";
+    const mark = a ? ` · ! von ${escapeHtml(groupLabel(a.group_id))}, Tag ${a.day}${periodTxt}` : "";
     li.innerHTML = `
       <span class="badge">${a ? "!" : "N"}</span>
       <div>
-        <div>${escapeHtml(f.group_id ?? "ohne Gebiet")}${mark}</div>
+        <div>${escapeHtml(f.group_id ? groupLabel(f.group_id) : "ohne Gebiet")}${mark}</div>
         ${f.note ? `<div class="meta">${escapeHtml(f.note)}</div>` : ""}
       </div>
     `;
@@ -263,7 +263,7 @@ function renderMap(rows) {
     onEachFeature: (f, layer) => {
       const a = annById.get(f.properties.id);
       const parts = [
-        `<strong>${escapeHtml(a.group_id)}</strong>`,
+        `<strong>${escapeHtml(groupLabel(a.group_id))}</strong>`,
         `Tag ${a.day}${a.period ? ` (${a.period === "morning" ? "vor" : "nach"} Mittag)` : ""}`
       ];
       if (a.is_attention) parts.push("! Wichtig");
@@ -293,7 +293,7 @@ function renderAmountsTable() {
   // Body
   let body = "<tbody>";
   groupNames().forEach(group => {
-    body += `<tr><th>${escapeHtml(group)}</th>`;
+    body += `<tr><th>${escapeHtml(groupLabel(group))}</th>`;
     let groupTotal = 0;
     DAYS.forEach(d => {
       PERIODS.forEach(p => {
@@ -389,7 +389,7 @@ function openNotesDialog(group, day, period) {
   const k = amountKey(group, day, period);
   const cur = amounts().get(k) || { amount_cents: 0, notes: null };
   const dlg = document.getElementById("notes-dialog");
-  document.getElementById("notes-context").textContent = `${group} · Tag ${day} · ${period === "morning" ? "VM" : "NM"}`;
+  document.getElementById("notes-context").textContent = `${groupLabel(group)} · Tag ${day} · ${period === "morning" ? "VM" : "NM"}`;
   const ta = document.getElementById("notes-input");
   ta.value = cur.notes || "";
   dlg.showModal();

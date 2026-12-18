@@ -5,7 +5,7 @@
 // (give to a group, take away, mark as not inhabited or inhabited).
 // "Ansehen" picks nothing and opens a single building's card instead.
 
-import { groupColor } from "./groups.js";
+import { groupColor, groupLabel } from "./groups.js";
 import { state, facts, commit, load, useKey, roleOf, drain } from "./store.js";
 import { loadBuildings, isInhabited, typeOf } from "./buildings.js";
 import { setupBrush } from "./brush.js";
@@ -140,7 +140,7 @@ function renderTargets() {
   }
   const fmt = (n) => n.toLocaleString("de-DE");
   const rows = [
-    ...state.groups.map((g, i) => ({ id: g.name, label: g.name, color: groupColor(g.name), count: perGroup[g.name], key: i < 9 ? String(i + 1) : "" })),
+    ...state.groups.map((g, i) => ({ id: g.name, label: g.label, color: groupColor(g.name), count: perGroup[g.name], key: i < 9 ? String(i + 1) : "" })),
     { id: NONE, label: "Keine Gruppe", count: open, key: "0", cls: "none", title: "Bewohnte Gebäude, die noch niemandem gehören" },
     { id: UNINHABITED, label: "Nicht bewohnt", count: uninhabited, key: "N", cls: "uninhabited sep" },
     { id: INHABITED, label: "Bewohnt", count: buildings.length - uninhabited, key: "B", cls: "inhabited" },
@@ -154,36 +154,57 @@ function renderTargets() {
     b.innerHTML = `<span class="swatch"></span><span class="name"></span><span class="count">${fmt(r.count)}</span><kbd>${r.key}</kbd>`;
     b.querySelector(".name").textContent = r.label;
     b.addEventListener("click", () => setTarget(r.id));
+    if (isGroup(r.id)) b.addEventListener("dblclick", () => document.getElementById("group-rename").select());
     return b;
   }));
   const select = document.getElementById("detail-group");
-  select.replaceChildren(new Option("Keine Gruppe", ""), ...state.groups.map(g => new Option(g.name, g.name)));
+  select.replaceChildren(new Option("Keine Gruppe", ""), ...state.groups.map(g => new Option(g.label, g.name)));
   if (selected) select.value = facts(selected).group_id ?? "";
   renderAccess();
 }
 
 // ─── The list of groups ──────────────────────────────────────────────────────
-function addGroup(raw) {
-  const name = raw.trim().replace(/\s+/g, " ");
-  if (!name) return false;
-  if (name.length > 40 || name.includes("|") || name.startsWith("·")) {
+/** A usable label from what was typed, or null (and a toast saying why). */
+function cleanLabel(raw, exceptName) {
+  const label = raw.trim().replace(/\s+/g, " ");
+  if (!label) return null;
+  if (label.length > 40 || label.includes("|") || label.startsWith("·")) {
     showToast("Höchstens 40 Zeichen, ohne | und ohne · am Anfang");
-    return false;
+    return null;
   }
-  if (state.groups.some(g => g.name.toLowerCase() === name.toLowerCase())) {
-    showToast(`„${name}“ gibt es schon`);
-    return false;
+  if (state.groups.some(g => g.name !== exceptName && g.label.toLowerCase() === label.toLowerCase())) {
+    showToast(`„${label}“ gibt es schon`);
+    return null;
   }
+  return label;
+}
+
+function addGroup(raw) {
+  const label = cleanLabel(raw);
+  if (!label) return false;
+  // The key is the first name the group had. A renamed group may still hold that key.
+  const names = new Set(state.groups.map(g => g.name));
+  let name = label;
+  for (let n = 2; names.has(name); n++) name = `${label} #${n}`;
   // The lowest free slot: a new group takes the place and colour a deleted one left.
   const taken = new Set(state.groups.map(g => g.slot));
   let slot = 0;
   while (taken.has(slot)) slot++;
-  act({ op: "group", name, slot });
+  act({ op: "group", name, slot, label });
   setTarget(name);
   return true;
 }
 
+/** Only the label changes; buildings, marks and amounts keep pointing at the key. */
+function renameGroup(name, raw) {
+  const group = state.groups.find(g => g.name === name);
+  const label = cleanLabel(raw, name);
+  if (label && label !== group.label) act({ op: "group", name, slot: group.slot, label });
+  else renderAccess();   // puts the old text back
+}
+
 function removeGroup(name) {
+  const label = groupLabel(name);
   const ids = buildings.filter(b => facts(b.id).group_id === name).map(b => b.id);
   const access = [...state.access].map(k => k.split("|")).filter(pair => pair.includes(name));
   target = NONE;
@@ -193,7 +214,7 @@ function removeGroup(name) {
     { op: "group", name, slot: null },
   );
   const freed = ids.length ? `, ${ids.length.toLocaleString("de-DE")} Gebäude sind wieder frei` : "";
-  showToast(`„${name}“ gelöscht${freed}. Strg+Z holt sie zurück.`);
+  showToast(`„${label}“ gelöscht${freed}. Strg+Z holt sie zurück.`);
 }
 
 function setTarget(t) {
@@ -208,14 +229,15 @@ function renderAccess() {
   const section = document.getElementById("access-section");
   section.hidden = !isGroup(target);
   if (section.hidden) return;
-  document.getElementById("access-group").textContent = target;
+  const rename = document.getElementById("group-rename");
+  if (document.activeElement !== rename) rename.value = groupLabel(target);
   document.getElementById("access-row").replaceChildren(
     ...state.groups.filter(g => g.name !== target).map(g => {
       const on = state.access.has(`${target}|${g.name}`);
       const b = document.createElement("button");
       b.className = "access-chip" + (on ? " active" : "");
       b.style.setProperty("--swatch", groupColor(g.name));
-      b.textContent = g.name;
+      b.textContent = g.label;
       b.setAttribute("aria-pressed", on);
       b.addEventListener("click", () => act({ op: "access", group_id: target, granted_group_id: g.name, value: !on }));
       return b;
@@ -425,6 +447,12 @@ document.getElementById("group-add").addEventListener("submit", (e) => {
   if (addGroup(input.value)) input.value = "";
 });
 document.getElementById("group-remove").addEventListener("click", () => removeGroup(target));
+const renameInput = document.getElementById("group-rename");
+renameInput.addEventListener("change", () => renameGroup(target, renameInput.value));
+renameInput.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") renameInput.value = groupLabel(target);
+  if (e.key === "Enter" || e.key === "Escape") renameInput.blur();
+});
 // Leaving the tab: send what is waiting now instead of after the next keystroke.
 document.addEventListener("visibilitychange", () => { if (document.hidden) drain(); });
 

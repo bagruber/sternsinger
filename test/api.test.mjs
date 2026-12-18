@@ -208,15 +208,34 @@ test("the list of groups starts with eight and only the admin changes it", async
     ["Stadt", "Feldkirchner Au", "Neustadt I", "Neustadt II", "Bonau", "Westerberg", "Oberes Gereuth", "Unteres Gereuth"]);
   assert.equal((await ops([{ op: "group", name: "Thalbach", slot: 8 }], "gruppe-dev")).status, 403);
   assert.equal((await ops([{ op: "group", name: "Thalbach", slot: 8 }], "admin-dev")).status, 200);
-  assert.deepEqual((await state()).groups.at(-1), { name: "Thalbach", slot: 8 });
+  assert.deepEqual((await state()).groups.at(-1), { name: "Thalbach", slot: 8, label: "Thalbach" });
   assert.equal((await ops([{ op: "group", name: "Bonau", slot: null }], "admin-dev")).status, 200);
   assert.equal((await state()).groups.some(g => g.name === "Bonau"), false);
   // a new group takes the freed place
   assert.equal((await ops([{ op: "group", name: "Bonau Süd", slot: 4 }, { op: "group", name: "Thalbach", slot: null }], "admin-dev")).status, 200);
-  assert.deepEqual((await state()).groups[4], { name: "Bonau Süd", slot: 4 });
+  assert.deepEqual((await state()).groups[4], { name: "Bonau Süd", slot: 4, label: "Bonau Süd" });
   for (const bad of [{ name: "" }, { name: "a|b", slot: 1 }, { name: "·x", slot: 1 }, { name: " x", slot: 1 }, { name: "x", slot: -1 }, { name: "x", slot: "1" }]) {
     assert.equal((await ops([{ op: "group", ...bad }], "admin-dev")).status, 400, JSON.stringify(bad));
   }
+});
+
+test("renaming a group changes its label and nothing that points at it", async () => {
+  await ops([{ op: "assign", ids: ["w350"], group_id: "Westerberg" }], "admin-dev");
+  await ops([mark("w350", { group_id: "Westerberg" })], "gruppe-dev");
+  const rename = { op: "group", name: "Westerberg", slot: 5, label: "West" };
+  assert.equal((await ops([rename], "gruppe-dev")).status, 403);
+  assert.equal((await ops([rename], "admin-dev")).status, 200);
+  let s = await state();
+  assert.deepEqual(s.groups.find(g => g.name === "Westerberg"), { name: "Westerberg", slot: 5, label: "West" });
+  assert.equal(s.buildings.find(b => b.building_id === "w350").group_id, "Westerberg");
+  assert.ok(s.annotations.some(a => a.building_id === "w350" && a.group_id === "Westerberg"));
+  // back to the first name: stored as "same as name"
+  assert.equal((await ops([{ op: "group", name: "Westerberg", slot: 5, label: "Westerberg" }], "admin-dev")).status, 200);
+  s = await state();
+  assert.equal(s.groups.find(g => g.name === "Westerberg").label, "Westerberg");
+  assert.equal((await ops([{ op: "group", name: "Westerberg", slot: 5, label: "x".repeat(41) }], "admin-dev")).status, 400);
+  await ops([{ op: "unmark", building_id: "w350", group_id: "Westerberg" }, ], "gruppe-dev");
+  await ops([{ op: "assign", ids: ["w350"], group_id: null }], "admin-dev");
 });
 
 test("the log keeps the device's time next to the arrival time", async () => {

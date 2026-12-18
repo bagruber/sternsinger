@@ -1,5 +1,5 @@
 // js/app.js — the map a group carries through its streets.
-import { groupNames, DAYS } from "./groups.js";
+import { groupNames, groupLabel, DAYS } from "./groups.js";
 import { state, facts, annKey, amountKey, commit, load, useKey, roleOf } from "./store.js";
 import { loadBuildings, isInhabited } from "./buildings.js";
 import { setupBrush } from "./brush.js";
@@ -66,15 +66,15 @@ function renderGroupList() {
   groupNames().forEach(name => {
     const b = document.createElement("button");
     b.className = "group-option";
-    b.textContent = name;
+    b.textContent = groupLabel(name);
     b.addEventListener("click", () => tryPickGroup(name));
     c.appendChild(b);
   });
 }
 
 function tryPickGroup(name) {
-  const required = requiredPasswordFor(name);
-  const entered = prompt(`Passwort für „${name}" (Hinweis: 4 Buchstaben):`);
+  const required = requiredPasswordFor(groupLabel(name));
+  const entered = prompt(`Passwort für „${groupLabel(name)}" (Hinweis: 4 Buchstaben):`);
   if (entered == null) return; // cancelled
   if (entered.toLowerCase().trim() !== required) {
     showToast("Falsches Passwort");
@@ -87,7 +87,7 @@ function setGroup(name) {
   groupId = name;
   undoStack.length = 0;
   document.getElementById("group-modal").classList.add("hidden");
-  document.getElementById("group-label").textContent = groupId;
+  document.getElementById("group-label").textContent = groupLabel(groupId);
   deriveFromState();
 }
 document.getElementById("group-chip").addEventListener("click", showGroupModal);
@@ -352,7 +352,7 @@ function openAmountDialog() {
   const inp = document.getElementById("amount-input");
   const notes = document.getElementById("amount-notes");
 
-  ctx.textContent = `${groupId} · Tag ${currentDay} · ${currentPeriod === "morning" ? "Vor Mittag" : "Nach Mittag"}`;
+  ctx.textContent = `${groupLabel(groupId)} · Tag ${currentDay} · ${currentPeriod === "morning" ? "Vor Mittag" : "Nach Mittag"}`;
   const cur = state.amounts.get(amountKey(groupId, currentDay, currentPeriod));
   inp.value = formatEuros(cur?.amount_cents);
   notes.value = cur?.notes || "";

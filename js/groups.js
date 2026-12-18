@@ -3,7 +3,11 @@
 import { state } from "./store.js";
 
 // The groups themselves are data (state.groups, edited on the admin page).
+// A group's name is its key in every table and never changes; what people
+// read is its label, which the admin can change.
 export const groupNames = () => state.groups.map(g => g.name);
+/** For a group no longer on the list, the key is all there is to show. */
+export const groupLabel = (name) => state.groups.find(g => g.name === name)?.label ?? name;
 
 // Territory colours, admin page only. A group keeps its slot for life, so its
 // colour never changes while others come and go. The twelve were searched for

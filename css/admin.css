@@ -160,6 +160,8 @@ kbd {
 #target-section.idle #target-list { opacity: 0.55; }
 
 /* ── Access ── */
+#access-section .field { margin-top: 0; }
+#access-section h2 { margin-top: 14px; }
 #access-row { display: flex; flex-wrap: wrap; gap: 6px; }
 .access-chip {
   padding: 5px 10px;
@@ -183,7 +185,7 @@ kbd {
 #detail-meta { font-size: 12px; color: var(--muted); margin-bottom: 12px; word-break: break-word; }
 .field { display: block; margin-top: 12px; }
 .field > span { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
-.field select, .field textarea {
+.field select, .field textarea, .field input[type=text] {
   width: 100%;
   background: var(--bg);
   border: 1px solid var(--border);
@@ -193,7 +195,7 @@ kbd {
   font: inherit;
   resize: vertical;
 }
-.field select:focus, .field textarea:focus { outline: none; border-color: var(--accent); }
+.field select:focus, .field textarea:focus, .field input[type=text]:focus { outline: none; border-color: var(--accent); }
 .check { display: flex; align-items: center; gap: 8px; margin-top: 10px; cursor: pointer; }
 .check input { width: 16px; height: 16px; accent-color: var(--accent); }
 

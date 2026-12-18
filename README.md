@@ -8,7 +8,7 @@ Drei Seiten, drei Schlüssel:
 | Seite | Wer | Was |
 |---|---|---|
 | `index.html` | die Gruppen, am Handy | Häuser anmalen, „!“ setzen, Notiz zum Haus, Betrag je Halbtag |
-| `admin.html` | wer einteilt, am Desktop | Gruppen anlegen und löschen, Gebiete zuweisen, Häuser als nicht bewohnt ausnehmen, Stern, Notiz, Freigaben zwischen Gruppen, Speicherstände, Zurücksetzen |
+| `admin.html` | wer einteilt, am Desktop | Gruppen anlegen, umbenennen und löschen, Gebiete zuweisen, Häuser als nicht bewohnt ausnehmen, Stern, Notiz, Freigaben zwischen Gruppen, Speicherstände, Zurücksetzen |
 | `dashboard.html` | das Orga-Team | Fortschritt, Gelder, Notizen, Sicherung herunterladen |
 
 Die Gruppen bekommen einen Link, an dessen Ende `#k=<Schlüssel>` steht. Das
@@ -59,6 +59,14 @@ Was der Server zusätzlich tut:
   bleiben liegen.
 - **Sicherung von Hand.** Der Knopf mit dem Pfeil im Dashboard lädt alles samt
   Verlauf als JSON herunter. Während der Aktion abends einmal drücken.
+
+## Gruppen
+
+Die Gruppen sind Daten und werden im Admin gepflegt. Jede hat einen Schlüssel
+(`name`, der erste Name, den sie hatte) und eine Beschriftung (`label`).
+Umbenennen ändert nur die Beschriftung: Gebäude, Markierungen, Beträge und
+das Protokoll zeigen weiter auf den Schlüssel. Wer das Protokoll auswertet,
+liest die Beschriftung aus `groups` im Export dazu.
 
 ## Speicherstände und Zurücksetzen
 
