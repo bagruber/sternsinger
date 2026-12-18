@@ -33,6 +33,9 @@ html, body {
   z-index: 1;
 }
 
+/* Streets and names stay readable but step back behind the buildings. */
+.base-map { filter: saturate(0.35) contrast(0.8) brightness(1.08); }
+
 /* ── BOTTOM BAR ── */
 #bottom-bar {
   position: fixed;

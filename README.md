@@ -28,7 +28,6 @@ js/
   groups.js      Gebietsfarben, Tagesfarben, Halbtage (die Gruppen selbst sind Daten)
   saves.js       Dialog für Speicherstände und Zurücksetzen im Admin
   brush.js       Pinsel für Finger und Maus
-  fog.js         Schleier über allem, was nicht zum Gebiet der Gruppe gehört
   sharepic.js    Bild vom Halbtag oder Tag für den Gruppen-Chat
   map-util.js    nur zeichnen, was im Bild ist; Treffer unter dem Pinsel
   app.js, admin.js, dashboard.js   je eine Seite

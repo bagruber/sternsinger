@@ -4,7 +4,6 @@ import { state, facts, annKey, amountKey, commit, load, useKey, roleOf } from ".
 import { loadBuildings, isInhabited } from "./buildings.js";
 import { setupBrush } from "./brush.js";
 import { createCuller } from "./map-util.js";
-import { createFog } from "./fog.js";
 import { setupSyncChip } from "./sync-chip.js";
 import { showToast, askForKey } from "./ui.js";
 import { drawSharepic, pictureFile, sharePicture } from "./sharepic.js";
@@ -28,14 +27,12 @@ let allowedGroups = new Set();  // groups whose territory I can paint
 // not look like somebody else's or like a house I forgot.
 let houseOf = new Map();
 let annexesOf = new Map();      // house id → its garages and sheds
-let ownRings = [];              // outlines the fog keeps clear
 let territories = false;        // has the admin assigned anything yet?
 const undoStack = [];           // one entry per action: the ops that undo it
 /** @type {import("./buildings.js").Building[]} */
 let buildings = [];
 const layersById = new Map();
 let culler;
-let fog;
 
 const own = (id) => state.annotations.get(annKey(id, groupId));
 
@@ -49,7 +46,8 @@ const map = L.map("map", {
 });
 L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
   attribution: "© OpenStreetMap contributors",
-  maxZoom: 19
+  maxZoom: 19,
+  className: "base-map",          // toned down in the stylesheet: the buildings carry the information
 }).addTo(map);
 L.control.zoom({ position: "topright" }).addTo(map);
 
@@ -136,14 +134,12 @@ function deriveFromState() {
     culler.refresh();
     for (const [id, layer] of layersById) bindBadge(id, layer);
   }
-  fog?.refresh();
   updateProgress();
 }
 
 function findAnnexes() {
   houseOf = new Map();
   annexesOf = new Map();
-  ownRings = [];
   if (!territories) return;
   const houses = buildings.filter(b => isInhabited(b.id) && isAllowed(b.id));
   const metresPerLng = 111320 * Math.cos(48.47 * Math.PI / 180);
@@ -161,9 +157,6 @@ function findAnnexes() {
     houseOf.set(b.id, parent);
     if (parent) annexesOf.set(parent, [...(annexesOf.get(parent) ?? []), b.id]);
   }
-  ownRings = buildings
-    .filter(b => houseOf.has(b.id) || (isInhabited(b.id) && isAllowed(b.id)))
-    .map(b => b.feature.geometry.coordinates[0].map(([lng, lat]) => [lat, lng]));
 }
 
 /** Two hex colours mixed, t = share of the second. */
@@ -199,8 +192,8 @@ function buildingStyle(id) {
       ? { color: "#777", weight: 1, fillColor: mix(done, NEUTRAL_FILL, 0.55), fillOpacity: 0.75 }
       : { color: "#777", weight: 1, fillColor: "#d5d9e2", fillOpacity: 0.6 };
   } else {
-    // Other territory or unassigned — silhouette; the fog lies over it.
-    base = { color: "#3a3d4a", weight: 0.4, fillColor: "#5a5f70", fillOpacity: 0.14 };
+    // Other territory or unassigned: a pale block, exactly as far as the building goes.
+    base = { color: "#c3c6ce", weight: 0.5, fillColor: "#ecedf0", fillOpacity: 0.9 };
   }
 
   if (prio) {
@@ -591,7 +584,6 @@ function keyFromLink() {
     padFactor: 0.3,
     maxLayers: 1000,
   });
-  fog = createFog(map, () => ownRings);
   renderGroupList();   // the groups come with the state
   setupGroup();
   applyMapDragPolicy();
