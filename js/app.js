@@ -7,6 +7,7 @@ import { createCuller } from "./map-util.js";
 import { createFog } from "./fog.js";
 import { setupSyncChip } from "./sync-chip.js";
 import { showToast, askForKey } from "./ui.js";
+import { drawSharepic, pictureFile, sharePicture } from "./sharepic.js";
 
 const MIN_ZOOM = 16;
 const BRUSH_RADIUS_PX = 40;
@@ -400,6 +401,10 @@ function openAmountDialog() {
   const cur = state.amounts.get(amountKey(groupId, currentDay, currentPeriod));
   inp.value = formatEuros(cur?.amount_cents);
   notes.value = cur?.notes || "";
+  // An amount already entered: the picture can be shared again without saving anew.
+  const again = document.getElementById("amount-share");
+  again.classList.toggle("hidden", !cur?.amount_cents);
+  again.onclick = () => { dlg.classList.add("hidden"); openShareDialog(); };
 
   dlg.classList.remove("hidden");
 
@@ -417,8 +422,57 @@ function openAmountDialog() {
     }
     showToast("Gespeichert");
     dlg.classList.add("hidden");
+    if (cents) openShareDialog();
   };
   document.getElementById("amount-cancel").onclick = () => dlg.classList.add("hidden");
+}
+
+// ─── Sharepic ────────────────────────────────────────────────────────────────
+// After the morning's amount: the morning. After the afternoon's: the whole day.
+async function openShareDialog() {
+  const wholeDay = currentPeriod === "afternoon";
+  const day = DAYS.find(d => d.n === currentDay);
+  const cents = (p) => state.amounts.get(amountKey(groupId, currentDay, p))?.amount_cents || 0;
+  const euros = ((cents("morning") + (wholeDay ? cents("afternoon") : 0)) / 100)
+    .toLocaleString("de-DE", { style: "currency", currency: "EUR" });
+  const houses = [];
+  let visited = 0, done = 0;
+  for (const b of buildings) {
+    const g = facts(b.id).group_id;
+    if (!g || !allowedGroups.has(g) || !isInhabited(b.id)) continue;
+    const mark = own(b.id);
+    const now = !!mark?.color && mark.day === currentDay && (wholeDay || mark.period === "morning");
+    if (mark?.color) done++;
+    if (now) visited++;
+    houses.push({ ring: b.feature.geometry.coordinates[0], visited: !!mark?.color, now });
+  }
+  const canvas = await drawSharepic({
+    title: groupLabel(groupId),
+    kicker: `Tag ${currentDay} · ${wholeDay ? "Tagesabschluss" : "Mittag"}`,
+    date: new Date().toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" }),
+    figures: [
+      { value: String(visited), label: wholeDay ? "Häuser heute" : "Häuser am Vormittag" },
+      { value: euros, label: wholeDay ? "gesammelt" : "bis Mittag" },
+      { value: `${houses.length ? Math.round(100 * done / houses.length) : 0}%`, label: "vom Gebiet geschafft" },
+    ],
+    color: day.color,
+    nowLabel: wholeDay ? "heute" : "am Vormittag",
+    houses,
+  });
+  const file = await pictureFile(canvas, `sternsinger-tag-${currentDay}-${wholeDay ? "abschluss" : "mittag"}.png`);
+  const dlg = document.getElementById("share-dialog");
+  document.getElementById("share-preview").replaceChildren(canvas);
+  dlg.classList.remove("hidden");
+  document.getElementById("share-close").onclick = () => dlg.classList.add("hidden");
+  document.getElementById("share-send").onclick = async () => {
+    try {
+      const how = await sharePicture(file);
+      if (how === "saved") showToast("Bild gespeichert");
+      if (how !== "cancelled") dlg.classList.add("hidden");
+    } catch (e) {
+      showToast("Teilen hat nicht geklappt: " + e.message);
+    }
+  };
 }
 
 document.getElementById("amount-btn").addEventListener("click", openAmountDialog);
