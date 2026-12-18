@@ -4,6 +4,8 @@
 // a brush stroke, an outlined area), the target says what happens to them
 // (give to a group, take away, mark as not inhabited or inhabited).
 // "Ansehen" picks nothing and opens a single building's card instead.
+// "Radierer" is the brush with the target fixed to "Keine Gruppe", so taking
+// a few houses back does not cost the chosen target.
 
 import { groupColor, groupLabel } from "./groups.js";
 import { state, facts, commit, load, useKey, roleOf, drain } from "./store.js";
@@ -24,6 +26,7 @@ const HINTS = {
   hand:   "Gebäude anklicken zeigt Gruppe, Marken und Notiz.",
   single: "Ein Klick setzt das Gebäude, ein zweiter nimmt es zurück.",
   brush:  "Ziehen malt. Leertaste halten verschiebt die Karte.",
+  eraser: "Ziehen macht Gebäude wieder frei, egal von welcher Gruppe. Leertaste halten verschiebt die Karte.",
   area:   "Ecken anklicken, Doppelklick oder Enter schließt die Fläche. Esc bricht ab, die Rücktaste nimmt die letzte Ecke zurück.",
 };
 
@@ -89,26 +92,30 @@ function bindBadge(id, layer) {
 // ─── Targets ─────────────────────────────────────────────────────────────────
 const isGroup = (t) => t[0] !== "·";
 const targetColor = () => (isGroup(target) ? groupColor(target) : NEUTRAL);
+/** What the tool in hand does: the chosen target, except that the eraser always frees. */
+const aim = () => (tool === "eraser" ? NONE : target);
 
-/** The op that brings `ids` to the current target. */
+/** The op that brings `ids` to the current aim. */
 function opFor(ids) {
-  if (target === UNINHABITED) return { op: "inhabited", ids, value: false };
-  if (target === INHABITED)   return { op: "inhabited", ids, value: true };
-  return { op: "assign", ids, group_id: target === NONE ? null : target };
+  const t = aim();
+  if (t === UNINHABITED) return { op: "inhabited", ids, value: false };
+  if (t === INHABITED)   return { op: "inhabited", ids, value: true };
+  return { op: "assign", ids, group_id: t === NONE ? null : t };
 }
 
 function alreadyThere(id) {
-  if (target === UNINHABITED) return !isInhabited(id);
-  if (target === INHABITED)   return isInhabited(id);
-  return facts(id).group_id === (target === NONE ? null : target);
+  const t = aim();
+  if (t === UNINHABITED) return !isInhabited(id);
+  if (t === INHABITED)   return isInhabited(id);
+  return facts(id).group_id === (t === NONE ? null : t);
 }
 
 /** What the building would look like after opFor(), for the brush's preview. */
 function previewStyle(id) {
-  const f = facts(id);
-  if (target === UNINHABITED) return styleOf(f, false);
-  if (target === INHABITED)   return styleOf(f, true);
-  return styleOf({ ...f, group_id: target === NONE ? null : target }, isInhabited(id));
+  const f = facts(id), t = aim();
+  if (t === UNINHABITED) return styleOf(f, false);
+  if (t === INHABITED)   return styleOf(f, true);
+  return styleOf({ ...f, group_id: t === NONE ? null : t }, isInhabited(id));
 }
 
 function act(...ops) {
@@ -251,8 +258,8 @@ function setTool(t) {
   tool = t;
   document.querySelectorAll(".tool").forEach(b => b.classList.toggle("active", b.dataset.tool === t));
   document.getElementById("tool-hint").textContent = HINTS[t];
-  document.getElementById("brush-size").hidden = t !== "brush";
-  document.getElementById("target-section").classList.toggle("idle", t === "hand");
+  document.getElementById("brush-size").hidden = t !== "brush" && t !== "eraser";
+  document.getElementById("target-section").classList.toggle("idle", t === "hand" || t === "eraser");
   document.body.dataset.tool = t;
   if (t === "area") map.doubleClickZoom.disable(); else map.doubleClickZoom.enable();
   brush.refreshDragPolicy();
@@ -270,7 +277,7 @@ function onBuildingClick(id) {
 // Brush: show each hit at once, write the whole stroke as one op.
 let stroke = [];
 const brush = setupBrush(map, {
-  isActive: () => tool === "brush",
+  isActive: () => tool === "brush" || tool === "eraser",
   onHit: (id) => {
     if (alreadyThere(id)) return;
     stroke.push(id);
@@ -421,7 +428,7 @@ function undo() {
 }
 
 // ─── Keys ────────────────────────────────────────────────────────────────────
-const TOOL_KEYS = { a: "hand", e: "single", p: "brush", f: "area" };
+const TOOL_KEYS = { a: "hand", e: "single", p: "brush", r: "eraser", f: "area" };
 window.addEventListener("keydown", (e) => {
   // The brush slider keeps focus after dragging; letters mean nothing to it.
   if (e.target.matches("textarea, select, input:not([type=range])") || document.querySelector("dialog[open]")) return;

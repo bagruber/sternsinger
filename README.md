@@ -8,7 +8,7 @@ Drei Seiten, drei Schlüssel:
 | Seite | Wer | Was |
 |---|---|---|
 | `index.html` | die Gruppen, am Handy | Häuser anmalen, „!“ setzen, Notiz zum Haus, Betrag je Halbtag |
-| `admin.html` | wer einteilt, am Desktop | Gruppen anlegen, umbenennen und löschen, Gebiete zuweisen, Häuser als nicht bewohnt ausnehmen, Stern, Notiz, Freigaben zwischen Gruppen, Speicherstände, Zurücksetzen |
+| `admin.html` | wer einteilt, am Desktop | Gruppen anlegen, umbenennen und löschen, Gebiete zuweisen und wieder freiradieren, Häuser als nicht bewohnt ausnehmen, Stern, Notiz, Freigaben zwischen Gruppen, Speicherstände, Zurücksetzen |
 | `dashboard.html` | das Orga-Team | Fortschritt, Gelder, Notizen, Sicherung herunterladen |
 
 Die Gruppen bekommen einen Link, an dessen Ende `#k=<Schlüssel>` steht. Das
