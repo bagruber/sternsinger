@@ -16,15 +16,15 @@
 <body class="dashboard">
 
 <div id="auth-gate" class="modal-backdrop">
-  <div class="modal-box">
+  <form class="modal-box" id="auth-form">
     <h2>Dashboard</h2>
-    <p>Passwort eingeben.</p>
-    <input type="password" id="auth-input" autocomplete="off" />
+    <p>Dashboard-Schlüssel eingeben.</p>
+    <input type="password" id="auth-input" autocomplete="current-password" />
     <div class="modal-actions">
       <button class="btn-primary" id="auth-submit">Öffnen</button>
     </div>
-    <div id="auth-error" class="auth-error hidden">Falsches Passwort.</div>
-  </div>
+    <div id="auth-error" class="auth-error hidden"></div>
+  </form>
 </div>
 
 <header id="dash-header">
@@ -37,9 +37,10 @@
       <i data-lucide="refresh-cw"></i>
     </button>
     <span id="last-refresh" class="last-refresh">–</span>
-    <div id="sync-chip" class="hidden" title="Sync-Status">
-      <i data-lucide="cloud-off"></i><span class="sync-count"></span>
-    </div>
+    <button id="export-btn" title="Sicherung herunterladen: alle Daten samt Verlauf als Datei">
+      <i data-lucide="download"></i>
+    </button>
+    <div id="sync-chip" class="hidden"></div>
   </div>
   <div id="dash-summary"></div>
 </header>
@@ -94,7 +95,7 @@
       <table></table>
     </div>
     <div class="stat-block" id="special-list">
-      <h2>Sondermarkierungen</h2>
+      <h2>Notizen und Hinweise</h2>
       <ul id="special-items"></ul>
     </div>
   </section>

@@ -1,0 +1,88 @@
+name: Deploy auf Hostinger
+
+# Kein Build: die Seite besteht aus den Dateien, wie sie im Repo liegen.
+# Die Tests fahren die echte API unter `php -S`, ubuntu-latest bringt PHP mit.
+#
+# Secrets: siehe README.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Probelauf (listet Änderungen, überträgt und löscht nichts)"
+        type: boolean
+        default: true
+
+concurrency:
+  group: deploy-sternsinger
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      SSH_HOST: ${{ secrets.SSH_HOST }}
+      SSH_PORT: ${{ secrets.SSH_PORT }}
+      SSH_USER: ${{ secrets.SSH_USER }}
+      DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: node --test
+
+      # Nur was die Seite braucht. Tests, Dev-Schlüssel und Skripte bleiben
+      # draußen, und was hier nicht steht, räumt das rsync unten auf dem
+      # Server weg.
+      - name: Auslieferung zusammenstellen
+        run: |
+          mkdir dist
+          cp -r .htaccess index.html admin.html dashboard.html css js data api dist/
+
+      - name: SSH einrichten
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -p "$SSH_PORT" "$SSH_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: Nach public_html spiegeln
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          # Die Seite hat eine eigene temporäre Hostinger-Adresse, ihr
+          # public_html gehört ihr allein. Auf demselben Konto liegen aber
+          # andere Seiten: Ein falscher Pfad würde mit --delete deren Dateien
+          # löschen, also wird alles abgelehnt, was keine temporäre Adresse ist.
+          # Die Adresse selbst steht nur im Secret, das Repo ist öffentlich.
+          case "$DEPLOY_PATH" in
+            /home/*/domains/*.hostingersite.com/public_html) ;;
+            *) echo "DEPLOY_PATH muss auf das public_html einer *.hostingersite.com-Seite zeigen."; exit 1 ;;
+          esac
+          DRY=""
+          if [ "$DRY_RUN" = "true" ]; then DRY="--dry-run"; fi
+          rsync -rltvz --delete $DRY \
+            -e "ssh -i ~/.ssh/deploy_key -p $SSH_PORT -o StrictHostKeyChecking=yes" \
+            dist/ "$SSH_USER@$SSH_HOST:$DEPLOY_PATH"
+
+      # Neben public_html: per HTTP unerreichbar, und das rsync oben fasst die
+      # Datei nie an. Die Datenbank legt die API beim ersten Aufruf daneben an.
+      - name: Config schreiben
+        if: inputs.dry_run != true
+        env:
+          KEY_GROUP: ${{ secrets.KEY_GROUP }}
+          KEY_DASHBOARD: ${{ secrets.KEY_DASHBOARD }}
+          KEY_ADMIN: ${{ secrets.KEY_ADMIN }}
+        run: |
+          for k in "$KEY_GROUP" "$KEY_DASHBOARD" "$KEY_ADMIN"; do
+            if [ -z "$k" ]; then echo "Ein Zugangsschlüssel fehlt in den Secrets."; exit 1; fi
+          done
+          hash() { printf '%s' "$1" | sha256sum | cut -d' ' -f1; }
+          ZIEL="$(dirname "$DEPLOY_PATH")/sternsinger-config.php"
+          printf "<?php\nreturn [\n  'keys' => ['group' => '%s', 'dashboard' => '%s', 'admin' => '%s'],\n  'data_dir' => __DIR__ . '/sternsinger-daten',\n];\n" \
+            "$(hash "$KEY_GROUP")" "$(hash "$KEY_DASHBOARD")" "$(hash "$KEY_ADMIN")" \
+            | ssh -i ~/.ssh/deploy_key -p "$SSH_PORT" -o StrictHostKeyChecking=yes "$SSH_USER@$SSH_HOST" "cat > '$ZIEL'"

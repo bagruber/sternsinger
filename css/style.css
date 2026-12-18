@@ -417,7 +417,7 @@ body.edit-mode #map { cursor: crosshair; }
 }
 #top-hud > * { pointer-events: auto; }
 
-#amount-btn, #dashboard-link, #home-link, #admin-link {
+#amount-btn, #dashboard-link, #admin-link {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -431,8 +431,8 @@ body.edit-mode #map { cursor: crosshair; }
   text-decoration: none;
   transition: border-color 0.15s;
 }
-#amount-btn:hover, #dashboard-link:hover, #home-link:hover, #admin-link:hover { border-color: var(--accent); }
-#amount-btn svg, #dashboard-link svg, #home-link svg, #admin-link svg { width: 16px; height: 16px; }
+#amount-btn:hover, #dashboard-link:hover, #admin-link:hover { border-color: var(--accent); }
+#amount-btn svg, #dashboard-link svg, #admin-link svg { width: 16px; height: 16px; }
 
 #group-chip {
   display: flex;
@@ -502,122 +502,36 @@ body.edit-mode #map { cursor: crosshair; }
   transform: translateX(-50%) translateY(0);
 }
 
-/* ── ADMIN: group palette ── */
-#group-palette {
-  display: flex;
-  gap: 4px;
-  flex-wrap: wrap;
-  background: var(--bg);
-  padding: 4px;
-  border-radius: 12px;
-  justify-content: center;
-}
-.group-swatch {
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  border: 2px solid var(--swatch-color, var(--border));
-  background: transparent;
-  color: var(--swatch-color, var(--muted));
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 12px;
-  font-weight: 700;
-  cursor: pointer;
-  transition: transform 0.15s, background 0.15s;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-}
-.group-swatch.active {
-  background: var(--swatch-color);
-  color: #fff;
-  transform: scale(1.12);
-}
-
-/* ── ADMIN: access row ── */
-body.admin { --bar-h: 148px; }
-
-.bar-row-access {
-  justify-content: center;
-  gap: 6px;
-  padding: 0 6px;
-}
-.access-label {
-  font-size: 10px;
-  font-family: 'JetBrains Mono', monospace;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--muted);
-  flex-shrink: 0;
-}
-#access-row {
-  display: flex;
-  gap: 4px;
-  flex-wrap: wrap;
-  padding: 3px;
-  border-radius: 10px;
-  background: var(--bg);
-}
-.access-chip {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  border: 1.5px dashed var(--swatch-color, var(--border));
-  background: transparent;
-  color: var(--swatch-color, var(--muted));
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 10px;
-  font-weight: 700;
-  cursor: pointer;
-  padding: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  opacity: 0.55;
-  transition: opacity 0.15s, background 0.15s;
-}
-.access-chip.active {
-  background: var(--swatch-color);
-  color: #fff;
-  border-style: solid;
-  opacity: 1;
-}
-
-/* ── SYNC CHIP (offline / pending writes) ── */
+/* ── SYNC CHIP (what has not reached the server yet) ── */
 #sync-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 8px;
+  padding: 5px 10px;
   border-radius: 99px;
   background: var(--surface);
   border: 1px solid var(--border);
-  font-size: 11px;
-  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
   color: var(--muted);
   cursor: pointer;
   white-space: nowrap;
 }
 #sync-chip.hidden { display: none; }
-#sync-chip svg { width: 12px; height: 12px; }
-#sync-chip .sync-count:empty { display: none; }
+#sync-chip[data-state="offline"] { border-color: #e67e22; color: #f0a35e; }
+#sync-chip[data-state="syncing"] { border-color: var(--accent); color: var(--accent); }
+#sync-chip[data-state="error"]   { border-color: #e74c3c; color: #ff8a7d; }
 
-#sync-chip[data-state="offline"] {
-  border-color: #e67e22;
-  color: #e67e22;
+/* ── BRUSH RING (what a stroke covers) ── */
+.brush-ring {
+  position: absolute;
+  top: 0; left: 0;
+  z-index: 650;
+  border-radius: 50%;
+  border: 2px solid #0b0d14;
+  box-shadow: 0 0 0 1.5px #fff, inset 0 0 0 1.5px #fff;
+  pointer-events: none;
 }
-#sync-chip[data-state="syncing"] {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-#sync-chip[data-state="syncing"] svg {
-  animation: sync-pulse 1.5s ease-in-out infinite;
-}
-@keyframes sync-pulse {
-  0%, 100% { opacity: 1; }
-  50%      { opacity: 0.4; }
-}
+
+/* ── KEY GATE ── */
+.auth-error { margin-top: 10px; font-size: 13px; color: #ff8a7d; }
+.auth-error.hidden { display: none; }
 
 /* ── PROGRESS CHIP ── */
 /* Secondary HUD element; small + de-emphasised. Inline with a "·"
@@ -653,21 +567,6 @@ body.admin { --bar-h: 148px; }
   #progress-chip .secondary { font-size: 8.5px; opacity: 0.75; }
   #progress-chip .secondary::before { content: none; }
 }
-
-/* ── ADMIN: chip ── */
-#admin-chip {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  background: var(--surface);
-  border: 1px solid var(--chip-color, var(--border));
-  border-radius: 99px;
-  padding: 5px 12px 5px 8px;
-  font-size: 12px;
-  font-family: 'JetBrains Mono', monospace;
-  color: var(--text);
-}
-#admin-chip svg { width: 14px; height: 14px; color: var(--chip-color, var(--muted)); }
 
 /* ── COMMENT BADGE (Leaflet tooltip) ── */
 .comment-badge {

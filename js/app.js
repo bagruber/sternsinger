@@ -1,30 +1,31 @@
-// js/app.js
-import {
-  fetchAllAnnotations, upsertAnnotation, deleteAnnotation,
-  fetchGroupAmount, upsertGroupAmount,
-  fetchAllAssignments, fetchAllGroupAccess
-} from "./api.js";
+// js/app.js — the map a group carries through its streets.
 import { GROUP_NAMES as GROUPS, DAYS } from "./groups.js";
+import { state, facts, annKey, amountKey, commit, load, useKey, roleOf } from "./store.js";
+import { loadBuildings, isInhabited } from "./buildings.js";
 import { setupBrush } from "./brush.js";
 import { createCuller } from "./map-util.js";
 import { setupSyncChip } from "./sync-chip.js";
+import { showToast, askForKey } from "./ui.js";
 
 const MIN_ZOOM = 16;
 const BRUSH_RADIUS_PX = 40;
-const NEUTRAL_FILL = "#9aa3b5"; // building marked but no color (tag/comment only)
+const NEUTRAL_FILL = "#9aa3b5"; // marked with "!" but not painted
 
 // ─── State ───────────────────────────────────────────────────────────────────
 let mode = "idle";          // idle | brush | erase | detail
 let currentDay = 1;
 let currentPeriod = localStorage.getItem("currentPeriod") || "morning";
 let groupId = "";
-let annotations = {};       // building_id → own annotation
-let foreignAnn = {};        // building_id → { group_id, color } for other groups (display-only)
-let assignments = {};       // building_id → { group, priority } | undefined
 let allowedGroups = new Set();  // groups whose territory I can paint
-let history = [];           // [{id, prev: ann|null}]
-let layersById = new Map();
-let culler;          // viewport culler — created on first render
+let foreignColor = new Map();   // building_id → colour another group painted it (display only)
+let territories = false;        // has the admin assigned anything yet?
+const undoStack = [];           // one entry per action: the ops that undo it
+/** @type {import("./buildings.js").Building[]} */
+let buildings = [];
+const layersById = new Map();
+let culler;
+
+const own = (id) => state.annotations.get(annKey(id, groupId));
 
 // ─── Map ─────────────────────────────────────────────────────────────────────
 const map = L.map("map", {
@@ -51,9 +52,7 @@ function requiredPasswordFor(name) {
 function setupGroup() {
   const stored = localStorage.getItem("groupId");
   if (stored && GROUPS.includes(stored)) {
-    groupId = stored;
-    updateGroupDisplay();
-    loadAnnotations();
+    setGroup(stored);
   } else {
     showGroupModal();
   }
@@ -81,14 +80,15 @@ function tryPickGroup(name) {
     showToast("Falsches Passwort");
     return;
   }
-  groupId = name;
-  localStorage.setItem("groupId", groupId);
-  document.getElementById("group-modal").classList.add("hidden");
-  updateGroupDisplay();
-  loadAnnotations();
+  localStorage.setItem("groupId", name);
+  setGroup(name);
 }
-function updateGroupDisplay() {
+function setGroup(name) {
+  groupId = name;
+  undoStack.length = 0;
+  document.getElementById("group-modal").classList.add("hidden");
   document.getElementById("group-label").textContent = groupId;
+  deriveFromState();
 }
 document.getElementById("group-chip").addEventListener("click", showGroupModal);
 
@@ -111,106 +111,51 @@ function renderDayPicker() {
   });
 }
 
-// ─── Load buildings + annotations ────────────────────────────────────────────
-async function loadAnnotations() {
-  if (!groupId) return;
-  try {
-    const [annRows, assignRows, accessRows] = await Promise.all([
-      fetchAllAnnotations().catch(e => { console.warn("annotations load failed:", e.message); return []; }),
-      fetchAllAssignments().catch(e => { console.warn("assignments load failed:", e.message); return []; }),
-      fetchAllGroupAccess().catch(e => { console.warn("access load failed:", e.message); return []; })
-    ]);
-    annotations = {};
-    foreignAnn = {};
-    annRows.forEach(a => {
-      if (a.group_id === groupId) {
-        annotations[a.building_id] = {
-          day: a.day, period: a.period, color: a.color, comment: a.comment,
-          is_attention: !!a.is_attention
-        };
-      } else if (a.color) {
-        // Only display-track foreign annotations that have a color.
-        foreignAnn[a.building_id] = { group_id: a.group_id, color: a.color };
-      }
-    });
-    assignments = {};
-    assignRows.forEach(r => {
-      assignments[r.building_id] = { group: r.group_id, priority: !!r.is_priority };
-    });
-    allowedGroups = new Set([groupId]);
-    accessRows.forEach(r => {
-      if (r.group_id === groupId) allowedGroups.add(r.granted_group_id);
-    });
-  } catch (e) {
-    console.warn("Could not load data:", e.message);
+// ─── What the loaded data means for this group ───────────────────────────────
+function deriveFromState() {
+  allowedGroups = new Set([groupId]);
+  for (const pair of state.access) {
+    const [group, granted] = pair.split("|");
+    if (group === groupId) allowedGroups.add(granted);
   }
-  renderBuildings();
-  updateProgress();
-}
-
-async function renderBuildings() {
-  if (!culler) {
-    const res = await fetch("./data/buildings.geojson");
-    const geojson = await res.json();
-    const features = geojson.features.map(f => ({ id: f.properties.id, feature: f }));
-    const layerGroup = L.layerGroup().addTo(map);
-    culler = createCuller(map, {
-      features,
-      layersById,
-      layerGroup,
-      styleFor: buildingStyle,
-      onLayerCreated: (id, layer) => {
-        attachLayerHandlers(id, layer);
-        bindBadge(id, layer);
-      },
-      padFactor: 0.3,
-      maxLayers: 1000,
-    });
-  } else {
-    // Data reload — re-apply current styles to whatever's on screen.
+  foreignColor = new Map();
+  for (const a of state.annotations.values()) {
+    if (a.group_id !== groupId && a.color) foreignColor.set(a.building_id, a.color);
+  }
+  territories = [...state.buildings.values()].some(f => f.group_id);
+  if (culler) {
     culler.refresh();
-    // Re-bind tooltips since annotations may have changed.
     for (const [id, layer] of layersById) bindBadge(id, layer);
   }
-}
-
-function attachLayerHandlers(id, layer) {
-  layer.on("click", () => {
-    if (mode !== "detail") return;
-    if (map.getZoom() < MIN_ZOOM) {
-      showToast(`Zoom näher heran (mind. Stufe ${MIN_ZOOM})`);
-      return;
-    }
-    openDetailDialog(id);
-  });
+  updateProgress();
 }
 
 function isAllowed(buildingId) {
   // Before any territories are configured, fall back to allowing everything
   // so the app stays usable. Once the admin has assigned anything, we gate.
-  if (Object.keys(assignments).length === 0) return true;
-  const g = assignments[buildingId]?.group;
+  if (!territories) return true;
+  const g = facts(buildingId).group_id;
   return !!g && allowedGroups.has(g);
 }
 
 function buildingStyle(id) {
-  const ann = annotations[id];
+  const ann = own(id);
   const allowed = isAllowed(id);
-  const prio = !!assignments[id]?.priority && allowed;   // only emphasise in own territory
+  const prio = facts(id).is_priority && allowed;   // only emphasise in own territory
 
   let base;
   if (ann) {
     // Own annotation always wins.
     const fill = ann.color || NEUTRAL_FILL;
     base = { color: "#555", weight: 1.5, fillColor: fill, fillOpacity: 0.85 };
-  } else if (allowed) {
+  } else if (allowed && isInhabited(id)) {
     // My territory, unpainted — highlighted "available".
     base = { color: "#555", weight: 1.5, fillColor: "#eef2fb", fillOpacity: 0.6 };
-  } else if (foreignAnn[id]) {
+  } else if (foreignColor.has(id)) {
     // Foreign group's paint — dimmed colour hint.
-    base = { color: "#3a3d4a", weight: 0.5, fillColor: foreignAnn[id].color, fillOpacity: 0.18 };
+    base = { color: "#3a3d4a", weight: 0.5, fillColor: foreignColor.get(id), fillOpacity: 0.18 };
   } else {
-    // Other territory unpainted, or unassigned — silhouette.
+    // Other territory, unassigned, or nobody lives here — silhouette.
     base = { color: "#3a3d4a", weight: 0.4, fillColor: "#5a5f70", fillOpacity: 0.14 };
   }
 
@@ -229,87 +174,71 @@ function buildingStyle(id) {
 }
 
 function bindBadge(id, layer) {
-  const ann = annotations[id];
   layer.unbindTooltip();
-  if (!ann) return;
   const parts = [];
-  if (ann.is_attention) parts.push("!");
-  if (ann.comment) parts.push("💬");
+  if (own(id)?.is_attention) parts.push("!");
+  if (facts(id).note) parts.push("💬");
   if (parts.length === 0) return;
   layer.bindTooltip(parts.join(" "), { permanent: true, className: "comment-badge", direction: "center" });
 }
 
-// ─── Brush / Erase (called once per building per stroke by the brush) ──────
-function paintBuilding(id) {
-  // Block painting outside the group's permitted territory.
-  if (!isAllowed(id)) return;
-
+function redraw(id) {
   const layer = layersById.get(id);
   if (!layer) return;
+  layer.setStyle(buildingStyle(id));
+  bindBadge(id, layer);
+}
 
-  const existing = annotations[id];
+/** Apply a change, remember how to undo it, show it. */
+function act(id, ...ops) {
+  try {
+    undoStack.push(commit(...ops));
+  } catch (e) {
+    showToast("Konnte nicht gespeichert werden: " + e.message);
+    return false;
+  }
+  redraw(id);
+  updateProgress();
+  return true;
+}
+
+// ─── Brush / Erase (called once per building per stroke by the brush) ──────
+function paintBuilding(id) {
+  // Block painting outside the group's permitted territory, and on
+  // garages and the like: a swipe down a street should count houses only.
+  if (!isAllowed(id) || !isInhabited(id)) return;
   // Tag-Sperre: brush ignoriert bereits markierte Häuser, egal welcher Tag
-  if (existing) return;
+  if (own(id)) return;
 
   const day = DAYS.find(d => d.n === currentDay);
-  history.push({ id, prev: null });
-  annotations[id] = {
-    day: currentDay, period: currentPeriod, color: day.color,
-    comment: null, is_attention: false
-  };
-  layer.setStyle({ fillColor: day.color, fillOpacity: 0.9 });
-  setTimeout(() => layer.setStyle({ fillOpacity: 0.75 }), 120);
-  if (navigator.vibrate) navigator.vibrate(8);
-
-  upsertAnnotation({
-    building_id: id, group_id: groupId,
-    day: currentDay, period: currentPeriod, color: day.color
-  }).catch(e => console.warn("upsert failed:", e.message));
-  updateProgress();
+  const ok = act(id, {
+    op: "mark", building_id: id, group_id: groupId,
+    day: currentDay, period: currentPeriod, color: day.color, is_attention: false
+  });
+  if (ok && navigator.vibrate) navigator.vibrate(8);
 }
 
 function eraseBuilding(id) {
-  const layer = layersById.get(id);
-  if (!layer) return;
-  const existing = annotations[id];
-  // Tag-Sperre: erase nur eigenen Tag, und nur wenn keine Sondermarkierung/Kommentar dranhängt
-  if (!existing) return;
-  if (existing.day !== currentDay) return;
-  if (!existing.color) return; // nothing to erase
+  const existing = own(id);
+  // Tag-Sperre: erase nur eigenen Tag
+  if (!existing || existing.day !== currentDay || !existing.color) return;
 
-  history.push({ id, prev: { ...existing } });
-
-  const stillHasContent = existing.is_attention || existing.comment;
-  if (stillHasContent) {
-    // Keep the row, just drop the color → neutral fill, tooltip stays.
-    annotations[id] = { ...existing, color: null };
-    layer.setStyle({ fillColor: NEUTRAL_FILL, fillOpacity: 0.75 });
-    upsertAnnotation({
-      building_id: id, group_id: groupId,
-      day: existing.day, period: existing.period, color: null,
-      comment: existing.comment, is_attention: existing.is_attention
-    }).catch(e => console.warn("erase upsert failed:", e.message));
-  } else {
-    delete annotations[id];
-    layer.setStyle(buildingStyle(id));
-    layer.unbindTooltip();
-    deleteAnnotation({ building_id: id, group_id: groupId })
-      .catch(e => console.warn("delete failed:", e.message));
-  }
-  if (navigator.vibrate) navigator.vibrate(8);
-  updateProgress();
+  // A "!" keeps the row alive; only the colour goes.
+  const ok = existing.is_attention
+    ? act(id, { op: "mark", ...existing, color: null })
+    : act(id, { op: "unmark", building_id: id, group_id: groupId });
+  if (ok && navigator.vibrate) navigator.vibrate(8);
 }
 
 // ─── Brush wiring ────────────────────────────────────────────────────────────
 function isEditMode() { return mode !== "idle"; }
 
 const brush = setupBrush(map, {
-  getMode: () => mode,
-  onPaint: paintBuilding,
-  onErase: eraseBuilding,
+  isActive: () => mode === "brush" || mode === "erase",
+  onHit: (id) => (mode === "brush" ? paintBuilding(id) : eraseBuilding(id)),
   layersById,
   minZoom: MIN_ZOOM,
-  radiusPx: BRUSH_RADIUS_PX,
+  radiusPx: () => BRUSH_RADIUS_PX,
   onZoomBlocked: () => showToast(`Zoom näher heran (mind. Stufe ${MIN_ZOOM})`),
 });
 
@@ -317,20 +246,19 @@ const brush = setupBrush(map, {
 // a building cleanly. The brush helper only governs brush/erase, so
 // we override the drag policy here for the broader "edit mode" set.
 function applyMapDragPolicy() {
-  if (isEditMode()) map.dragging.disable();
-  else map.dragging.enable();
+  if (mode === "detail") map.dragging.disable();
+  else brush.refreshDragPolicy();
 }
 
 // ─── Detail dialog ───────────────────────────────────────────────────────────
 function openDetailDialog(id) {
   const dlg = document.getElementById("detail-dialog");
-  const ann = annotations[id] || null;
+  const ann = own(id) || null;
 
   // Local working copy (committed on Save).
   const draft = {
     color:        ann?.color ?? null,
     is_attention: ann?.is_attention ?? false,
-    comment:      ann?.comment ?? ""
   };
 
   // Color buttons (5 options: keine + 4 days).
@@ -373,61 +301,35 @@ function openDetailDialog(id) {
     };
   });
 
-  // Comment.
+  // The note belongs to the building, not to this group: the admin and
+  // every group that may paint here read and edit the same text.
   const ta = document.getElementById("detail-comment");
-  ta.value = draft.comment;
+  ta.value = facts(id).note ?? "";
 
   dlg.classList.remove("hidden");
 
-  // Save.
   document.getElementById("detail-save").onclick = () => {
-    draft.comment = ta.value.trim();
-    saveDetail(id, ann, draft);
+    saveDetail(id, ann, draft, ta.value.trim() || null);
     dlg.classList.add("hidden");
   };
   document.getElementById("detail-cancel").onclick = () => dlg.classList.add("hidden");
 }
 
-function saveDetail(id, prev, draft) {
-  const empty = !draft.color && !draft.is_attention && !draft.comment;
-  const layer = layersById.get(id);
-
-  history.push({ id, prev: prev ? { ...prev } : null });
-
-  if (empty) {
-    delete annotations[id];
-    if (layer) layer.setStyle(buildingStyle(id));
-    layer?.unbindTooltip();
-    deleteAnnotation({ building_id: id, group_id: groupId })
-      .catch(e => console.warn("delete failed:", e.message));
-    updateProgress();
-    return;
+function saveDetail(id, prev, draft, note) {
+  const ops = [];
+  if (!draft.color && !draft.is_attention) {
+    if (prev) ops.push({ op: "unmark", building_id: id, group_id: groupId });
+  } else if (!prev || prev.color !== draft.color || prev.is_attention !== draft.is_attention) {
+    ops.push({
+      op: "mark", building_id: id, group_id: groupId,
+      // Keep the day it was first marked on; a new mark gets today's.
+      day: prev?.day ?? currentDay, period: prev?.period ?? currentPeriod,
+      color: draft.color, is_attention: draft.is_attention
+    });
   }
-
-  // Pick a day for the row: use existing if available, else currentDay.
-  const day = prev?.day ?? currentDay;
-  const period = prev?.period ?? currentPeriod;
-
-  const next = {
-    day, period,
-    color: draft.color,
-    comment: draft.comment || null,
-    is_attention: !!draft.is_attention
-  };
-  annotations[id] = next;
-
-  const fill = next.color || NEUTRAL_FILL;
-  layer?.setStyle({ fillColor: fill, fillOpacity: 0.75 });
-  bindBadge(id, layer);
-  if (navigator.vibrate) navigator.vibrate(10);
-
-  upsertAnnotation({
-    building_id: id, group_id: groupId,
-    day: next.day, period: next.period,
-    color: next.color, comment: next.comment,
-    is_attention: next.is_attention
-  }).catch(e => console.warn("upsert failed:", e.message));
-  updateProgress();
+  if (note !== facts(id).note) ops.push({ op: "note", building_id: id, note });
+  if (!ops.length) return;
+  if (act(id, ...ops) && navigator.vibrate) navigator.vibrate(10);
 }
 
 // ─── Amount dialog ───────────────────────────────────────────────────────────
@@ -443,7 +345,7 @@ function formatEuros(cents) {
   return (cents / 100).toFixed(2).replace(".", ",");
 }
 
-async function openAmountDialog() {
+function openAmountDialog() {
   if (!groupId) { showToast("Erst Gruppe wählen"); return; }
   const dlg = document.getElementById("amount-dialog");
   const ctx = document.getElementById("amount-context");
@@ -451,33 +353,25 @@ async function openAmountDialog() {
   const notes = document.getElementById("amount-notes");
 
   ctx.textContent = `${groupId} · Tag ${currentDay} · ${currentPeriod === "morning" ? "Vor Mittag" : "Nach Mittag"}`;
-  inp.value = "";
-  notes.value = "";
+  const cur = state.amounts.get(amountKey(groupId, currentDay, currentPeriod));
+  inp.value = formatEuros(cur?.amount_cents);
+  notes.value = cur?.notes || "";
 
   dlg.classList.remove("hidden");
 
-  // Load current value in background (don't block).
-  fetchGroupAmount({ group_id: groupId, day: currentDay, period: currentPeriod })
-    .then(row => {
-      if (!row) return;
-      inp.value = formatEuros(row.amount_cents);
-      notes.value = row.notes || "";
-    })
-    .catch(e => console.warn("amount load failed:", e.message));
-
-  document.getElementById("amount-save").onclick = async () => {
+  document.getElementById("amount-save").onclick = () => {
     const cents = parseEuros(inp.value);
     if (cents === null) { showToast("Ungültiger Betrag"); return; }
     try {
-      await upsertGroupAmount({
-        group_id: groupId, day: currentDay, period: currentPeriod,
+      commit({
+        op: "amount", group_id: groupId, day: currentDay, period: currentPeriod,
         amount_cents: cents, notes: notes.value.trim() || null
       });
-      showToast("Gespeichert");
     } catch (e) {
-      showToast("Fehler: " + e.message);
+      showToast("Konnte nicht gespeichert werden: " + e.message);
       return;
     }
+    showToast("Gespeichert");
     dlg.classList.add("hidden");
   };
   document.getElementById("amount-cancel").onclick = () => dlg.classList.add("hidden");
@@ -485,16 +379,18 @@ async function openAmountDialog() {
 
 document.getElementById("amount-btn").addEventListener("click", openAmountDialog);
 
-// ─── Undo ────────────────────────────────────────────────────────────────────
+// ─── Progress ────────────────────────────────────────────────────────────────
+// Houses in the territories I may paint, and how many of them I have painted.
+// Buildings nobody lives in count on neither side.
 function updateProgress() {
-  let denom = 0, num = 0;
-  for (const [bid, g] of Object.entries(assignments)) {
-    if (!allowedGroups.has(g)) continue;
-    denom++;
-    if (annotations[bid]?.color) num++;
-  }
   const el = document.getElementById("progress-chip");
-  if (!el) return;
+  let denom = 0, num = 0;
+  for (const b of buildings) {
+    const g = facts(b.id).group_id;
+    if (!g || !allowedGroups.has(g) || !isInhabited(b.id)) continue;
+    denom++;
+    if (own(b.id)?.color) num++;
+  }
   if (!denom) { el.classList.add("hidden"); return; }
   el.classList.remove("hidden");
   const pct = Math.round((100 * num) / denom);
@@ -503,27 +399,12 @@ function updateProgress() {
   el.innerHTML = `<span class="primary">${pct}%</span><span class="secondary">${num}/${denom}</span>`;
 }
 
+// ─── Undo ────────────────────────────────────────────────────────────────────
 function undo() {
-  const last = history.pop();
-  if (!last) { showToast("Nichts rückgängig zu machen"); return; }
-  const { id, prev } = last;
-  const layer = layersById.get(id);
-  if (!prev) {
-    delete annotations[id];
-    if (layer) layer.setStyle(buildingStyle(id));
-    layer?.unbindTooltip();
-    deleteAnnotation({ building_id: id, group_id: groupId }).catch(() => {});
-  } else {
-    annotations[id] = { ...prev };
-    const fill = prev.color || NEUTRAL_FILL;
-    layer?.setStyle({ fillColor: fill, fillOpacity: 0.75 });
-    bindBadge(id, layer);
-    upsertAnnotation({
-      building_id: id, group_id: groupId,
-      day: prev.day, period: prev.period, color: prev.color,
-      comment: prev.comment, is_attention: prev.is_attention
-    }).catch(() => {});
-  }
+  const ops = undoStack.pop();
+  if (!ops) { showToast("Nichts rückgängig zu machen"); return; }
+  commit(...ops);
+  ops.forEach(op => redraw(op.building_id));
   if (navigator.vibrate) navigator.vibrate([5, 30, 5]);
   updateProgress();
 }
@@ -555,19 +436,64 @@ map.on("zoom", () => {
   w.classList.toggle("hidden", map.getZoom() >= MIN_ZOOM || !isEditMode());
 });
 
-function showToast(msg) {
-  const t = document.getElementById("toast");
-  t.textContent = msg;
-  t.classList.add("visible");
-  setTimeout(() => t.classList.remove("visible"), 2500);
-}
-
 // ─── Boot ────────────────────────────────────────────────────────────────────
-window.addEventListener("load", () => {
-  if (window.lucide) lucide.createIcons();
-  setupSyncChip("sync-chip");
-});
+window.addEventListener("load", () => window.lucide?.createIcons());
 renderDayPicker();
 renderGroupList();
-setupGroup();
-applyMapDragPolicy();
+
+// The link the groups get ends in #k=<key>. Keep the key, drop it from the
+// address bar so a screenshot or a shared tab doesn't carry it along.
+function keyFromLink() {
+  const m = location.hash.match(/k=([^&]+)/);
+  if (!m) return localStorage.getItem("key");
+  localStorage.setItem("key", decodeURIComponent(m[1]));
+  window.history.replaceState(null, "", location.pathname + location.search);
+  return localStorage.getItem("key");
+}
+
+(async () => {
+  let key = keyFromLink();
+  let source;
+  for (;;) {
+    // Offline with a key from an earlier visit: don't ask, the cached state decides.
+    if (!key) key = await askForKey(null, role => role !== null, roleOf);
+    useKey(key, "group");
+    try {
+      [source, buildings] = await Promise.all([load(), loadBuildings()]);
+      break;
+    } catch (e) {
+      if (e.status === 401) { key = null; continue; }
+      document.getElementById("load-error").classList.remove("hidden");
+      return;
+    }
+  }
+  localStorage.setItem("key", key);
+  document.getElementById("auth-gate").classList.add("hidden");
+  setupSyncChip("sync-chip");
+  if (source.from === "cache") {
+    const at = new Date(source.at).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" });
+    showToast(`Keine Verbindung. Stand vom ${at}`);
+  }
+
+  culler = createCuller(map, {
+    features: buildings,
+    layersById,
+    layerGroup: L.layerGroup().addTo(map),
+    styleFor: buildingStyle,
+    onLayerCreated: (id, layer) => {
+      layer.on("click", () => {
+        if (mode !== "detail") return;
+        if (map.getZoom() < MIN_ZOOM) {
+          showToast(`Zoom näher heran (mind. Stufe ${MIN_ZOOM})`);
+          return;
+        }
+        openDetailDialog(id);
+      });
+      bindBadge(id, layer);
+    },
+    padFactor: 0.3,
+    maxLayers: 1000,
+  });
+  setupGroup();
+  applyMapDragPolicy();
+})();

@@ -1,113 +1,132 @@
-// js/brush.js — shared touch/mouse brush wiring for paint/erase on a Leaflet map.
+// js/brush.js — drag over the map to hit buildings, on touch and with the mouse.
 //
-// Both the group app and the admin view need the same gesture handling:
-//   - 1-finger drag paints/erases under the cursor (with a circular brush)
-//   - 2-finger touch falls back to map panning
-//   - Below MIN_ZOOM, painting is blocked
-//   - Strokes dedupe so a building under the brush is only invoked once
-//   - Stroke end fires a callback (used by callers to flush pending writes)
+//   - one finger or the left mouse button drags a round brush over the map
+//   - two fingers, or the space bar held down, move the map instead
+//   - below minZoom nothing happens, so a swipe over the whole town can't hit it all
+//   - a building is reported once per stroke
+//   - a ring shows what the brush covers
 //
-// Caller supplies:
-//   - getMode():  returns the active mode string. Brush is active iff "brush" or "erase".
-//   - onPaint(id) / onErase(id):  called once per building per stroke.
-//   - onStrokeEnd():  optional — runs on touchend/touchcancel/mouseup after each stroke.
-//   - onZoomBlocked(zoom, minZoom):  optional — called when the user tries to start
-//     a stroke below MIN_ZOOM. Useful for surfacing a toast.
+// The radius is in screen pixels. Zooming in therefore makes the brush finer
+// on the ground, zooming out makes it coarser, without touching the setting.
+//
+// What a hit means (paint, erase, assign) is the caller's business.
 
 import { buildingsNearPoint } from "./map-util.js";
 
 export function setupBrush(map, {
-  getMode,
-  onPaint,
-  onErase,
-  onPriorityToggle,   // optional — fires once per building per stroke in "priority" mode
-  onStrokeEnd,
+  isActive,        // () => boolean: is a brush tool selected right now?
+  onHit,           // (id) => void, once per building per stroke
+  onStrokeEnd,     // optional, after each stroke
   layersById,
   minZoom,
-  radiusPx,           // number, or (mode) => number — useful when one mode wants a tighter brush
-  onZoomBlocked,
+  radiusPx,        // () => number
+  onZoomBlocked,   // optional, when a stroke is refused for being zoomed out too far
 }) {
   const mapEl = map.getContainer();
-  let isPainting = false;
-  let touchedThisStroke = new Set();
+  const ring = document.createElement("div");
+  ring.className = "brush-ring";
+  ring.hidden = true;
+  mapEl.appendChild(ring);
 
-  function isBrushMode() {
-    const m = getMode();
-    return m === "brush" || m === "erase" || m === "priority";
-  }
+  let painting = false;
+  let panning = false;          // space bar held
+  let hitThisStroke = new Set();
 
-  function clientToContainerPoint(t) {
+  const pointOf = (e) => {
     const r = mapEl.getBoundingClientRect();
-    return L.point(t.clientX - r.left, t.clientY - r.top);
+    return L.point(e.clientX - r.left, e.clientY - r.top);
+  };
+
+  function showRing(point) {
+    const r = radiusPx();
+    ring.hidden = false;
+    ring.style.width = ring.style.height = `${2 * r}px`;
+    ring.style.transform = `translate(${point.x - r}px, ${point.y - r}px)`;
   }
 
-  function dispatch(id) {
-    if (touchedThisStroke.has(id)) return;
-    touchedThisStroke.add(id);
-    const mode = getMode();
-    if (mode === "brush")         onPaint?.(id);
-    else if (mode === "erase")    onErase?.(id);
-    else if (mode === "priority") onPriorityToggle?.(id);
+  function paintAt(point) {
+    for (const id of buildingsNearPoint(map, layersById, point, radiusPx())) {
+      if (hitThisStroke.has(id)) continue;
+      hitThisStroke.add(id);
+      onHit(id);
+    }
   }
 
-  function paintAtPoint(containerPoint) {
-    const r = typeof radiusPx === "function" ? radiusPx(getMode()) : radiusPx;
-    const ids = buildingsNearPoint(map, layersById, containerPoint, r);
-    ids.forEach(dispatch);
+  function begin(point) {
+    if (map.getZoom() < minZoom) { onZoomBlocked?.(); return; }
+    painting = true;
+    hitThisStroke = new Set();
+    paintAt(point);
   }
 
-  function beginStroke(point) {
-    isPainting = true;
-    touchedThisStroke = new Set();
-    paintAtPoint(point);
-  }
-
-  function endStroke() {
-    if (!isPainting) return;
-    isPainting = false;
+  function end() {
+    if (!painting) return;
+    painting = false;
     onStrokeEnd?.();
+  }
+
+  function refreshDragPolicy() {
+    if (isActive() && !panning) map.dragging.disable();
+    else map.dragging.enable();
+    if (!isActive()) ring.hidden = true;
   }
 
   // ─── Touch ───
   mapEl.addEventListener("touchstart", (e) => {
-    if (!isBrushMode()) return;
-    if (e.touches.length >= 2) { map.dragging.enable(); isPainting = false; return; }
-    if (map.getZoom() < minZoom) { onZoomBlocked?.(map.getZoom(), minZoom); return; }
+    if (!isActive()) return;
+    if (e.touches.length >= 2) { end(); map.dragging.enable(); ring.hidden = true; return; }
     e.preventDefault();
     map.dragging.disable();
-    beginStroke(clientToContainerPoint(e.touches[0]));
+    const p = pointOf(e.touches[0]);
+    showRing(p);
+    begin(p);
   }, { passive: false });
 
   mapEl.addEventListener("touchmove", (e) => {
-    if (!isBrushMode()) return;
-    if (e.touches.length >= 2) { isPainting = false; map.dragging.enable(); return; }
-    if (!isPainting) return;
+    if (!isActive() || e.touches.length >= 2 || !painting) return;
     e.preventDefault();
-    paintAtPoint(clientToContainerPoint(e.touches[0]));
+    const p = pointOf(e.touches[0]);
+    showRing(p);
+    paintAt(p);
   }, { passive: false });
 
-  mapEl.addEventListener("touchend",    endStroke, { passive: false });
-  mapEl.addEventListener("touchcancel", endStroke, { passive: false });
+  const touchEnd = () => { end(); ring.hidden = true; };
+  mapEl.addEventListener("touchend", touchEnd);
+  mapEl.addEventListener("touchcancel", touchEnd);
 
-  // ─── Mouse (desktop) ───
+  // ─── Mouse ───
   mapEl.addEventListener("mousedown", (e) => {
-    if (!isBrushMode()) return;
-    if (map.getZoom() < minZoom) { onZoomBlocked?.(map.getZoom(), minZoom); return; }
-    const r = mapEl.getBoundingClientRect();
-    beginStroke(L.point(e.clientX - r.left, e.clientY - r.top));
+    if (!isActive() || panning || e.button !== 0) return;
+    if (e.target.closest(".leaflet-control")) return;
+    begin(pointOf(e));
   });
   mapEl.addEventListener("mousemove", (e) => {
-    if (!isPainting || !isBrushMode()) return;
-    const r = mapEl.getBoundingClientRect();
-    paintAtPoint(L.point(e.clientX - r.left, e.clientY - r.top));
+    if (!isActive()) return;
+    const p = pointOf(e);
+    showRing(p);
+    if (painting) paintAt(p);
   });
-  window.addEventListener("mouseup", endStroke);
+  mapEl.addEventListener("mouseleave", () => { ring.hidden = true; });
+  window.addEventListener("mouseup", end);
+
+  // ─── Space bar: move the map without leaving the brush ───
+  window.addEventListener("keydown", (e) => {
+    if (e.code !== "Space" || !isActive() || e.target.matches("textarea, select, input:not([type=range])")) return;
+    e.preventDefault();
+    if (panning) return;
+    panning = true;
+    end();
+    ring.hidden = true;
+    refreshDragPolicy();
+  });
+  window.addEventListener("keyup", (e) => {
+    if (e.code !== "Space" || !panning) return;
+    panning = false;
+    refreshDragPolicy();
+  });
 
   return {
-    // Call after a mode change so map dragging reflects the new mode.
-    refreshDragPolicy() {
-      if (isBrushMode()) map.dragging.disable();
-      else map.dragging.enable();
-    }
+    /** Call after the tool changed, so map dragging matches it. */
+    refreshDragPolicy,
   };
 }

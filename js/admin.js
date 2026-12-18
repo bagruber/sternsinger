@@ -1,404 +1,428 @@
-// js/admin.js — assign buildings to groups (territories) + cross-group access.
+// js/admin.js — divide the town among the groups.
+//
+// Two independent choices: the tool says how buildings are picked (one click,
+// a brush stroke, an outlined area), the target says what happens to them
+// (give to a group, take away, mark as not inhabited or inhabited).
+// "Ansehen" picks nothing and opens a single building's card instead.
+
 import { GROUPS, GROUP_COLOR } from "./groups.js";
-import {
-  fetchAllAssignments, upsertAssignmentsBulk, deleteAssignmentsBulk,
-  fetchAllGroupAccess, upsertGroupAccess, deleteGroupAccess,
-  setPriorityBulk
-} from "./api.js";
+import { state, facts, commit, load, useKey, roleOf, drain } from "./store.js";
+import { loadBuildings, isInhabited, typeOf } from "./buildings.js";
 import { setupBrush } from "./brush.js";
 import { createCuller } from "./map-util.js";
 import { setupSyncChip } from "./sync-chip.js";
+import { showToast, askForKey } from "./ui.js";
 
-const MIN_ZOOM = 16;
-const BRUSH_RADIUS_PX = 40;
-// Priority is admin-flagged, mostly single buildings — tight radius so a
-// single tap usually hits exactly one building.
-const PRIORITY_RADIUS_PX = 12;
-const UNASSIGNED_FILL = "#c8c8c8";
+const MIN_BRUSH_ZOOM = 14;
+const CLOSE_PX = 12;            // a click this near the first corner closes the area
+const NONE = "·none", UNINHABITED = "·uninhabited", INHABITED = "·inhabited";   // targets that aren't groups
+const NEUTRAL = "#8a90a3";
+const GOLD = "#ffc107";
 
-let mode = "idle";              // idle | brush | erase | priority
-let currentGroup = localStorage.getItem("adminCurrentGroup") || GROUPS[0].id;
-let assignments = {};           // building_id → { group, priority } | undefined
-let access = {};                // group_id → Set<granted_group_id>
-let history = [];               // [{ id, prev: { group, priority } | null }]
-let layersById = new Map();
+const HINTS = {
+  hand:   "Gebäude anklicken zeigt Gruppe, Marken und Notiz.",
+  single: "Ein Klick setzt das Gebäude, ein zweiter nimmt es zurück.",
+  brush:  "Ziehen malt. Leertaste halten verschiebt die Karte.",
+  area:   "Ecken anklicken, Doppelklick oder Enter schließt die Fläche. Esc bricht ab, die Rücktaste nimmt die letzte Ecke zurück.",
+};
+
+let tool = "hand";
+let target = localStorage.getItem("adminTarget") || GROUPS[0].id;
+let brushRadius = +localStorage.getItem("adminBrush") || 40;
+let selected = null;            // building id shown in the card
+const history = [];             // one entry per action: the ops that undo it
+/** @type {import("./buildings.js").Building[]} */
+let buildings = [];
+const layersById = new Map();
 let culler;
 
-// Pending writes, keyed by building_id. Value is the target group_id, or
-// null to mean "delete this assignment". Drained by a serialized chain so
-// new items queued while a flush is in flight always get a follow-up flush.
-let pending = new Map();
-// Separate map for priority toggles; flushed alongside the assignment batch.
-let pendingPriority = new Map(); // building_id → bool target state
-let flushChain = Promise.resolve();
-let heartbeat = null;
-
-// ─── Map ───
+// ─── Map ─────────────────────────────────────────────────────────────────────
+// Canvas instead of SVG: at town-wide zoom all ~7000 outlines are on screen.
 const map = L.map("map", {
   center: [48.4689, 11.9376],
   zoom: 16,
-  zoomControl: false,
-  attributionControl: true,
-  maxZoom: 19
+  maxZoom: 19,
+  preferCanvas: true,
 });
 L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
   attribution: "© OpenStreetMap contributors",
-  maxZoom: 19
+  maxZoom: 19,
 }).addTo(map);
-L.control.zoom({ position: "topright" }).addTo(map);
 
-// ─── Group palette ───
-function renderGroupPalette() {
-  const c = document.getElementById("group-palette");
-  c.innerHTML = "";
-  GROUPS.forEach(g => {
-    const b = document.createElement("button");
-    b.className = "group-swatch" + (g.id === currentGroup ? " active" : "");
-    b.style.setProperty("--swatch-color", g.color);
-    b.title = g.id;
-    b.textContent = g.id.charAt(0);
-    b.addEventListener("click", () => {
-      currentGroup = g.id;
-      localStorage.setItem("adminCurrentGroup", currentGroup);
-      document.querySelectorAll(".group-swatch").forEach(x => x.classList.remove("active"));
-      b.classList.add("active");
-      updateGroupChipLabel();
-      renderAccessRow();
-    });
-    c.appendChild(b);
-  });
-  updateGroupChipLabel();
-}
-function updateGroupChipLabel() {
-  const chip = document.getElementById("admin-chip");
-  const span = chip.querySelector("span");
-  if (span) span.textContent = currentGroup;
-  chip.style.setProperty("--chip-color", GROUP_COLOR[currentGroup] || "#888");
-}
+// ─── Looks ───────────────────────────────────────────────────────────────────
+// Outlines thin out when zoomed out; at town-wide zoom full-weight strokes
+// would merge into one black mass and hide the group colours.
+const strokeScale = () => (map.getZoom() >= 16 ? 1 : map.getZoom() === 15 ? 0.6 : 0.3);
 
-// ─── Access row (cross-group sharing) ───
-function ensureAccessSet(groupId) {
-  if (!access[groupId]) access[groupId] = new Set();
-  return access[groupId];
+/** @param {import("./store.js").BuildingFacts} f */
+function styleOf(f, inhabited, isSelected) {
+  const k = strokeScale();
+  const fill = f.group_id ? (GROUP_COLOR[f.group_id] || NEUTRAL) : null;
+  let s;
+  if (!inhabited)  s = { color: "#555", weight: 0.6 * k, dashArray: "3 3", fillColor: fill || NEUTRAL, fillOpacity: fill ? 0.22 : 0.12 };
+  else if (fill)   s = { color: "#1c1e26", weight: 1 * k, dashArray: null, fillColor: fill, fillOpacity: 0.78 };
+  // Inhabited and nobody's: the open work, so it has to stand out from far away.
+  else             s = { color: "#1c1e26", weight: 1.6 * k, dashArray: null, fillColor: "#ffffff", fillOpacity: 0.95 };
+  if (f.is_priority) s = { ...s, color: GOLD, weight: Math.max(2, 3.5 * k), dashArray: "6 4" };
+  if (isSelected)    s = { ...s, color: "#0b5fff", weight: 4, dashArray: null };
+  return s;
+}
+const styleFor = (id) => styleOf(facts(id), isInhabited(id), id === selected);
+
+function restyle(ids) {
+  for (const id of ids) {
+    const layer = layersById.get(id);
+    if (!layer) continue;
+    layer.setStyle(styleFor(id));
+    bindBadge(id, layer);
+  }
 }
 
-function renderAccessRow() {
-  const c = document.getElementById("access-row");
-  c.innerHTML = "";
-  const granted = ensureAccessSet(currentGroup);
-  GROUPS.forEach(g => {
-    if (g.id === currentGroup) return;
-    const b = document.createElement("button");
-    const on = granted.has(g.id);
-    b.className = "access-chip" + (on ? " active" : "");
-    b.style.setProperty("--swatch-color", g.color);
-    b.title = `${currentGroup} darf auch ${g.id} bearbeiten`;
-    b.textContent = g.id.charAt(0);
-    b.addEventListener("click", () => toggleAccess(g.id, b));
-    c.appendChild(b);
-  });
+function bindBadge(id, layer) {
+  layer.unbindTooltip();
+  if (facts(id).note) {
+    layer.bindTooltip("", { permanent: true, direction: "center", className: "note-badge" });
+  }
 }
 
-async function toggleAccess(targetGroupId, btn) {
-  const granted = ensureAccessSet(currentGroup);
-  const willEnable = !granted.has(targetGroupId);
-  if (willEnable) granted.add(targetGroupId); else granted.delete(targetGroupId);
-  btn.classList.toggle("active", willEnable);
+// ─── Targets ─────────────────────────────────────────────────────────────────
+const isGroup = (t) => t[0] !== "·";
+const targetColor = () => (isGroup(target) ? GROUP_COLOR[target] : NEUTRAL);
+
+/** The op that brings `ids` to the current target. */
+function opFor(ids) {
+  if (target === UNINHABITED) return { op: "inhabited", ids, value: false };
+  if (target === INHABITED)   return { op: "inhabited", ids, value: true };
+  return { op: "assign", ids, group_id: target === NONE ? null : target };
+}
+
+function alreadyThere(id) {
+  if (target === UNINHABITED) return !isInhabited(id);
+  if (target === INHABITED)   return isInhabited(id);
+  return facts(id).group_id === (target === NONE ? null : target);
+}
+
+/** What the building would look like after opFor(), for the brush's preview. */
+function previewStyle(id) {
+  const f = facts(id);
+  if (target === UNINHABITED) return styleOf(f, false);
+  if (target === INHABITED)   return styleOf(f, true);
+  return styleOf({ ...f, group_id: target === NONE ? null : target }, isInhabited(id));
+}
+
+function act(...ops) {
   try {
-    if (willEnable) {
-      await upsertGroupAccess({ group_id: currentGroup, granted_group_id: targetGroupId });
-    } else {
-      await deleteGroupAccess({ group_id: currentGroup, granted_group_id: targetGroupId });
-    }
+    history.push(commit(...ops));
   } catch (e) {
-    if (willEnable) granted.delete(targetGroupId); else granted.add(targetGroupId);
-    btn.classList.toggle("active", !willEnable);
-    showToast("Speichern fehlgeschlagen: " + e.message);
-  }
-}
-
-// ─── Data ───
-async function loadAll() {
-  try {
-    const [assignRows, accessRows] = await Promise.all([
-      fetchAllAssignments(),
-      fetchAllGroupAccess().catch(e => { console.warn("access load failed:", e.message); return []; })
-    ]);
-    assignments = {};
-    assignRows.forEach(r => {
-      assignments[r.building_id] = { group: r.group_id, priority: !!r.is_priority };
-    });
-    access = {};
-    accessRows.forEach(r => ensureAccessSet(r.group_id).add(r.granted_group_id));
-  } catch (e) {
-    console.warn("Could not load admin data:", e.message);
-    showToast("Konnte Daten nicht laden — Schema-Migration angewandt?");
-  }
-  renderAccessRow();
-  await renderBuildings();
-}
-
-async function renderBuildings() {
-  if (!culler) {
-    const res = await fetch("./data/buildings.geojson");
-    const geojson = await res.json();
-    const features = geojson.features.map(f => ({ id: f.properties.id, feature: f }));
-    const layerGroup = L.layerGroup().addTo(map);
-    culler = createCuller(map, {
-      features,
-      layersById,
-      layerGroup,
-      styleFor: buildingStyle,
-      padFactor: 0.3,
-      maxLayers: 1000,
-    });
-  } else {
-    culler.refresh();
-  }
-}
-
-function buildingStyle(id) {
-  const a = assignments[id];
-  const g = a?.group;
-  const prio = !!a?.priority;
-  if (!g) {
-    return prio
-      ? { color: "#ffc107", weight: 3, dashArray: "6 4", fillColor: UNASSIGNED_FILL, fillOpacity: 0.4 }
-      : { color: "#555", weight: 1, fillColor: UNASSIGNED_FILL, fillOpacity: 0.25 };
-  }
-  const fill = GROUP_COLOR[g] || "#888";
-  return prio
-    ? { color: "#ffc107", weight: 3.5, dashArray: "6 4", fillColor: fill, fillOpacity: 0.85 }
-    : { color: "#222", weight: 1.5, fillColor: fill, fillOpacity: 0.7 };
-}
-
-// ─── Assign / Unassign (called once per building per stroke by the brush) ───
-function assignBuilding(id) {
-  const layer = layersById.get(id);
-  if (!layer) return;
-  const before = assignments[id];
-  if (before?.group === currentGroup) return;
-
-  history.push({ id, prev: before ? { ...before } : null });
-  // Reassignment preserves any prior priority flag — matches the server-side
-  // partial-upsert behaviour, where is_priority isn't overwritten.
-  assignments[id] = { group: currentGroup, priority: !!before?.priority };
-  layer.setStyle(buildingStyle(id));
-  if (navigator.vibrate) navigator.vibrate(8);
-
-  queue(id, currentGroup);
-}
-
-function unassignBuilding(id) {
-  const layer = layersById.get(id);
-  if (!layer) return;
-  const before = assignments[id];
-  if (!before) return;
-
-  history.push({ id, prev: { ...before } });
-  delete assignments[id];   // priority dies with the row
-  layer.setStyle(buildingStyle(id));
-  if (navigator.vibrate) navigator.vibrate(8);
-
-  queue(id, null);
-}
-
-// Toggle "easily-forgotten" flag for a building. Skips unassigned ones —
-// priority lives on the assignment row, so a building must belong to some
-// group first.
-function togglePriority(id) {
-  const layer = layersById.get(id);
-  if (!layer) return;
-  const a = assignments[id];
-  if (!a) {
-    showToast("Erst der Gruppe zuweisen");
+    showToast("Konnte nicht gespeichert werden: " + e.message);
     return;
   }
-  a.priority = !a.priority;
-  layer.setStyle(buildingStyle(id));
-  if (navigator.vibrate) navigator.vibrate(8);
-  pendingPriority.set(id, a.priority);
-  scheduleHeartbeat();
+  restyle(ops.flatMap(op => op.ids ?? [op.building_id]).filter(Boolean));
+  renderTargets();
+  if (selected) renderDetail();
 }
 
-// ─── Pending-write queue + serialized flush ───
-function queue(id, value) {
-  pending.set(id, value);
-  scheduleHeartbeat();
+function applyTo(ids) {
+  const changed = ids.filter(id => !alreadyThere(id));
+  if (changed.length) act(opFor(changed));
+  return changed.length;
 }
 
-function scheduleHeartbeat() {
-  if (heartbeat) return;
-  heartbeat = setTimeout(() => { heartbeat = null; flushPending(); }, 800);
-}
-
-function flushPending() {
-  if (heartbeat) { clearTimeout(heartbeat); heartbeat = null; }
-  flushChain = flushChain.then(doFlush, doFlush);
-  return flushChain;
-}
-
-async function doFlush() {
-  if (pending.size === 0 && pendingPriority.size === 0) return;
-  const batch = pending;
-  const prioBatch = pendingPriority;
-  pending = new Map();
-  pendingPriority = new Map();
-
-  const toUpsert = [];
-  const toDelete = [];
-  for (const [id, g] of batch) {
-    if (g === null) toDelete.push(id);
-    else toUpsert.push({ building_id: id, group_id: g });
+function renderTargets() {
+  const perGroup = Object.fromEntries(GROUPS.map(g => [g.id, 0]));
+  let open = 0, uninhabited = 0;
+  for (const b of buildings) {
+    if (!isInhabited(b.id)) { uninhabited++; continue; }
+    const g = facts(b.id).group_id;
+    if (g in perGroup) perGroup[g]++;
+    else open++;
   }
-  const prioOn = [];
-  const prioOff = [];
-  for (const [id, v] of prioBatch) {
-    (v ? prioOn : prioOff).push(id);
-  }
-
-  try {
-    // Assignments first: priority lives on the assignment row, so a
-    // brand-new assignment must exist before we can PATCH its priority.
-    // (Existing rows' is_priority is preserved by the partial upsert.)
-    if (toUpsert.length) await upsertAssignmentsBulk(toUpsert);
-    if (toDelete.length) await deleteAssignmentsBulk(toDelete);
-    if (prioOn.length)   await setPriorityBulk(prioOn, true);
-    if (prioOff.length)  await setPriorityBulk(prioOff, false);
-    const total = batch.size + prioBatch.size;
-    showToast(`${total} gespeichert`);
-  } catch (e) {
-    console.warn("flush failed:", e);
-    for (const [id, g] of batch) {
-      if (!pending.has(id)) pending.set(id, g);
-    }
-    for (const [id, v] of prioBatch) {
-      if (!pendingPriority.has(id)) pendingPriority.set(id, v);
-    }
-    showToast(`Fehler beim Speichern: ${e.message}`);
-    scheduleHeartbeat();
-  }
+  const fmt = (n) => n.toLocaleString("de-DE");
+  const rows = [
+    ...GROUPS.map((g, i) => ({ id: g.id, label: g.id, color: g.color, count: perGroup[g.id], key: String(i + 1) })),
+    { id: NONE, label: "Keine Gruppe", count: open, key: "0", cls: "none", title: "Bewohnte Gebäude, die noch niemandem gehören" },
+    { id: UNINHABITED, label: "Nicht bewohnt", count: uninhabited, key: "N", cls: "uninhabited sep" },
+    { id: INHABITED, label: "Bewohnt", count: buildings.length - uninhabited, key: "B", cls: "inhabited" },
+  ];
+  const list = document.getElementById("target-list");
+  list.replaceChildren(...rows.map(r => {
+    const b = document.createElement("button");
+    b.className = `target ${r.cls ?? ""}${r.id === target ? " active" : ""}`;
+    if (r.color) b.style.setProperty("--swatch", r.color);
+    if (r.title) b.title = r.title;
+    b.innerHTML = `<span class="swatch"></span><span class="name"></span><span class="count">${fmt(r.count)}</span><kbd>${r.key}</kbd>`;
+    b.querySelector(".name").textContent = r.label;
+    b.addEventListener("click", () => setTarget(r.id));
+    return b;
+  }));
+  renderAccess();
 }
 
-// ─── Brush wiring ───
-const brush = setupBrush(map, {
-  getMode: () => mode,
-  onPaint: assignBuilding,
-  onErase: unassignBuilding,
-  onPriorityToggle: togglePriority,
-  onStrokeEnd: flushPending,
-  layersById,
-  minZoom: MIN_ZOOM,
-  radiusPx: (m) => m === "priority" ? PRIORITY_RADIUS_PX : BRUSH_RADIUS_PX,
-  onZoomBlocked: () => showToast(`Zoom näher heran (mind. Stufe ${MIN_ZOOM})`),
-});
-
-// ─── Undo ───
-function undo() {
-  const last = history.pop();
-  if (!last) { showToast("Nichts rückgängig zu machen"); return; }
-  const { id, prev } = last;
-  const layer = layersById.get(id);
-  if (prev) {
-    assignments[id] = { ...prev };
-    queue(id, prev.group);
-    // The current server-side priority may differ from what was here at
-    // the time of the action, so push the prior priority too.
-    pendingPriority.set(id, prev.priority);
-    scheduleHeartbeat();
-  } else {
-    delete assignments[id];
-    queue(id, null);
-  }
-  layer?.setStyle(buildingStyle(id));
-  if (navigator.vibrate) navigator.vibrate([5, 30, 5]);
-  flushPending();
+function setTarget(t) {
+  target = t;
+  localStorage.setItem("adminTarget", t);
+  renderTargets();
+  redrawArea();
 }
 
-// ─── UI ───
-document.querySelectorAll(".mode-btn").forEach(btn => {
-  btn.addEventListener("click", () => {
-    mode = btn.dataset.mode;
-    document.querySelectorAll(".mode-btn").forEach(b => b.classList.remove("active"));
-    btn.classList.add("active");
-    brush.refreshDragPolicy();
-    const isBrushy = mode === "brush" || mode === "erase" || mode === "priority";
-    document.body.classList.toggle("edit-mode", isBrushy);
-    flushPending();
-  });
-});
-document.getElementById("undo-btn").addEventListener("click", undo);
-
-// Tab hidden — flush so writes survive a phone lock or background.
-document.addEventListener("visibilitychange", () => {
-  if (document.hidden) flushPending();
-});
-
-// Intercept navigation so pending writes finish before we leave the page.
-const homeLink = document.getElementById("home-link");
-if (homeLink) {
-  homeLink.addEventListener("click", async (e) => {
-    e.preventDefault();
-    const href = homeLink.href;
-    while (pending.size > 0 || pendingPriority.size > 0) {
-      await flushPending();
-    }
-    await flushChain;
-    window.location.href = href;
-  });
+// ─── Access between groups ───────────────────────────────────────────────────
+function renderAccess() {
+  const section = document.getElementById("access-section");
+  section.hidden = !isGroup(target);
+  if (section.hidden) return;
+  document.getElementById("access-group").textContent = target;
+  document.getElementById("access-row").replaceChildren(
+    ...GROUPS.filter(g => g.id !== target).map(g => {
+      const on = state.access.has(`${target}|${g.id}`);
+      const b = document.createElement("button");
+      b.className = "access-chip" + (on ? " active" : "");
+      b.style.setProperty("--swatch", g.color);
+      b.textContent = g.id;
+      b.setAttribute("aria-pressed", on);
+      b.addEventListener("click", () => act({ op: "access", group_id: target, granted_group_id: g.id, value: !on }));
+      return b;
+    })
+  );
 }
 
-map.on("zoom", () => {
-  const w = document.getElementById("zoom-warning");
-  const isBrush = mode === "brush" || mode === "erase" || mode === "priority";
-  w.classList.toggle("hidden", map.getZoom() >= MIN_ZOOM || !isBrush);
-});
-
-function showToast(msg) {
-  const t = document.getElementById("toast");
-  t.textContent = msg;
-  t.classList.add("visible");
-  setTimeout(() => t.classList.remove("visible"), 2500);
-}
-
-// ─── Auth gate ───
-const ADMIN_PASSWORD = "admin";
-
-function authenticate() {
-  if (sessionStorage.getItem("admin_auth") === "ok") {
-    document.getElementById("auth-gate").style.display = "none";
-    return Promise.resolve(true);
-  }
-  return new Promise(resolve => {
-    const gate = document.getElementById("auth-gate");
-    const input = document.getElementById("auth-input");
-    const submit = document.getElementById("auth-submit");
-    const err = document.getElementById("auth-error");
-    const tryAuth = () => {
-      if (input.value === ADMIN_PASSWORD) {
-        sessionStorage.setItem("admin_auth", "ok");
-        gate.style.display = "none";
-        resolve(true);
-      } else {
-        err.classList.remove("hidden");
-        input.value = "";
-        input.focus();
-      }
-    };
-    submit.addEventListener("click", tryAuth);
-    input.addEventListener("keydown", e => { if (e.key === "Enter") tryAuth(); });
-    input.focus();
-  });
-}
-
-// ─── Boot ───
-window.addEventListener("load", () => {
-  if (window.lucide) lucide.createIcons();
-  setupSyncChip("sync-chip");
-});
-(async () => {
-  await authenticate();
-  renderGroupPalette();
-  loadAll();
+// ─── Tools ───────────────────────────────────────────────────────────────────
+function setTool(t) {
+  if (tool === "area" && t !== "area") cancelArea();
+  tool = t;
+  document.querySelectorAll(".tool").forEach(b => b.classList.toggle("active", b.dataset.tool === t));
+  document.getElementById("tool-hint").textContent = HINTS[t];
+  document.getElementById("brush-size").hidden = t !== "brush";
+  document.getElementById("target-section").classList.toggle("idle", t === "hand");
+  document.body.dataset.tool = t;
+  if (t === "area") map.doubleClickZoom.disable(); else map.doubleClickZoom.enable();
   brush.refreshDragPolicy();
+}
+
+function onBuildingClick(id) {
+  if (tool === "hand") select(id);
+  else if (tool === "single") {
+    // A second click takes a group back; for inhabited/not there is the other target.
+    if (isGroup(target) && facts(id).group_id === target) act({ op: "assign", ids: [id], group_id: null });
+    else applyTo([id]);
+  }
+}
+
+// Brush: show each hit at once, write the whole stroke as one op.
+let stroke = [];
+const brush = setupBrush(map, {
+  isActive: () => tool === "brush",
+  onHit: (id) => {
+    if (alreadyThere(id)) return;
+    stroke.push(id);
+    layersById.get(id)?.setStyle(previewStyle(id));
+  },
+  onStrokeEnd: () => {
+    const ids = stroke;
+    stroke = [];
+    if (ids.length) act(opFor(ids));
+  },
+  layersById,
+  minZoom: MIN_BRUSH_ZOOM,
+  radiusPx: () => brushRadius,
+  onZoomBlocked: () => showToast("Zum Malen näher heranzoomen, oder die Fläche benutzen"),
+});
+
+const range = document.getElementById("brush-range");
+function setBrushRadius(r) {
+  brushRadius = r;
+  range.value = r;
+  document.getElementById("brush-out").textContent = `${r} px`;
+  localStorage.setItem("adminBrush", r);
+}
+range.addEventListener("input", () => setBrushRadius(+range.value));
+
+// ─── Area: outline a quarter corner by corner ────────────────────────────────
+let corners = [];               // LatLng[]
+let cursor = null;              // LatLng under the mouse while drawing
+// Own pane above the buildings, so outlines drawn later never cover it.
+map.createPane("area").style.zIndex = 450;
+const areaRenderer = L.svg({ pane: "area" });
+const areaLayer = L.layerGroup().addTo(map);
+
+function insideCorners(ring) {
+  if (ring.length < 3) return [];
+  const pts = ring.map(p => [p.lat, p.lng]);
+  return buildings.filter(({ center: [y, x] }) => {
+    let inside = false;
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const [yi, xi] = pts[i], [yj, xj] = pts[j];
+      if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+  }).map(b => b.id);
+}
+
+function redrawArea() {
+  areaLayer.clearLayers();
+  if (tool !== "area" || !corners.length) return;
+  const color = targetColor();
+  const ring = cursor ? [...corners, cursor] : corners;
+  const none = { interactive: false, pane: "area", renderer: areaRenderer };
+  if (ring.length >= 3) L.polygon(ring, { ...none, stroke: false, fillColor: color, fillOpacity: 0.3 }).addTo(areaLayer);
+  L.polyline(ring, { ...none, color: "#0b0d14", weight: 2.5 }).addTo(areaLayer);
+  if (ring.length >= 3) L.polyline([ring.at(-1), ring[0]], { ...none, color: "#0b0d14", weight: 1.5, dashArray: "4 5" }).addTo(areaLayer);
+  corners.forEach((c, i) => L.circleMarker(c, {
+    ...none, radius: i === 0 ? 7 : 4, color: "#0b0d14", weight: 2, fillColor: i === 0 ? color : "#fff", fillOpacity: 1,
+  }).addTo(areaLayer));
+
+  const n = insideCorners(ring).length;
+  document.getElementById("tool-hint").textContent = ring.length < 3
+    ? HINTS.area
+    : `${n.toLocaleString("de-DE")} Gebäude in der Fläche. Doppelklick oder Enter schließt, Esc bricht ab.`;
+}
+
+function closeArea() {
+  if (corners.length < 3) return;
+  const ids = insideCorners(corners);
+  cancelArea();
+  const n = applyTo(ids);
+  showToast(n ? `${n.toLocaleString("de-DE")} Gebäude gesetzt` : "Dort war schon alles so");
+}
+
+function cancelArea() {
+  corners = [];
+  cursor = null;
+  areaLayer.clearLayers();
+  document.getElementById("tool-hint").textContent = HINTS[tool];
+}
+
+map.on("click", (e) => {
+  if (tool !== "area") return;
+  const here = map.latLngToContainerPoint(e.latlng);
+  const dist = (c) => here.distanceTo(map.latLngToContainerPoint(c));
+  if (corners.length >= 3 && dist(corners[0]) < CLOSE_PX) return closeArea();
+  if (corners.length && dist(corners.at(-1)) < 3) return;    // the second click of a double click
+  corners.push(e.latlng);
+  redrawArea();
+});
+map.on("dblclick", () => { if (tool === "area") closeArea(); });
+
+let frame = 0;
+map.on("mousemove", (e) => {
+  if (tool !== "area" || !corners.length) return;
+  cursor = e.latlng;
+  cancelAnimationFrame(frame);
+  frame = requestAnimationFrame(redrawArea);
+});
+
+// ─── Building card ───────────────────────────────────────────────────────────
+function select(id) {
+  const before = selected;
+  selected = id;
+  restyle([before, id].filter(Boolean));
+  renderDetail();
+}
+
+function renderDetail() {
+  const card = document.getElementById("detail");
+  card.hidden = !selected;
+  if (!selected) return;
+  const f = facts(selected);
+  const b = buildings.find(x => x.id === selected);
+  const name = b.feature.properties.name;
+  document.getElementById("detail-meta").textContent =
+    `${name ? name + " · " : ""}OSM-Typ „${typeOf(selected)}“ · ${selected}`;
+  document.getElementById("detail-group").value = f.group_id ?? "";
+  document.getElementById("detail-inhabited").checked = isInhabited(selected);
+  document.getElementById("detail-priority").checked = f.is_priority;
+  const note = document.getElementById("detail-note");
+  if (document.activeElement !== note) note.value = f.note ?? "";
+}
+
+function wireDetail() {
+  const group = document.getElementById("detail-group");
+  group.replaceChildren(new Option("Keine Gruppe", ""), ...GROUPS.map(g => new Option(g.id, g.id)));
+  group.addEventListener("change", () => act({ op: "assign", ids: [selected], group_id: group.value || null }));
+  document.getElementById("detail-inhabited").addEventListener("change", (e) =>
+    act({ op: "inhabited", ids: [selected], value: e.target.checked }));
+  document.getElementById("detail-priority").addEventListener("change", (e) =>
+    act({ op: "priority", ids: [selected], value: e.target.checked }));
+  const note = document.getElementById("detail-note");
+  note.addEventListener("change", () => {
+    const text = note.value.trim() || null;
+    if (text !== facts(selected).note) act({ op: "note", building_id: selected, note: text });
+  });
+  document.getElementById("detail-close").addEventListener("click", () => select(null));
+}
+
+// ─── Undo ────────────────────────────────────────────────────────────────────
+function undo() {
+  const ops = history.pop();
+  if (!ops) { showToast("Nichts rückgängig zu machen"); return; }
+  commit(...ops);
+  restyle(ops.flatMap(op => op.ids ?? [op.building_id]).filter(Boolean));
+  renderTargets();
+  if (selected) renderDetail();
+}
+
+// ─── Keys ────────────────────────────────────────────────────────────────────
+const TOOL_KEYS = { a: "hand", e: "single", p: "brush", f: "area" };
+window.addEventListener("keydown", (e) => {
+  // The brush slider keeps focus after dragging; letters mean nothing to it.
+  if (e.target.matches("textarea, select, input:not([type=range])")) return;
+  const k = e.key.toLowerCase();
+  if ((e.ctrlKey || e.metaKey) && k === "z") { e.preventDefault(); undo(); return; }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (TOOL_KEYS[k]) setTool(TOOL_KEYS[k]);
+  else if (k >= "1" && k <= String(GROUPS.length)) setTarget(GROUPS[+k - 1].id);
+  else if (k === "0") setTarget(NONE);
+  else if (k === "n") setTarget(UNINHABITED);
+  else if (k === "b") setTarget(INHABITED);
+  else if (tool === "area" && k === "enter") closeArea();
+  else if (tool === "area" && k === "escape") cancelArea();
+  else if (tool === "area" && k === "backspace") { corners.pop(); redrawArea(); }
+  else if (k === "escape" && selected) select(null);
+});
+
+document.querySelectorAll(".tool").forEach(b => b.addEventListener("click", () => setTool(b.dataset.tool)));
+document.getElementById("undo-btn").addEventListener("click", undo);
+// Leaving the tab: send what is waiting now instead of after the next keystroke.
+document.addEventListener("visibilitychange", () => { if (document.hidden) drain(); });
+
+// ─── Boot ────────────────────────────────────────────────────────────────────
+window.addEventListener("load", () => window.lucide?.createIcons());
+
+(async () => {
+  const key = await askForKey(sessionStorage.getItem("key:admin"), role => role === "admin", roleOf);
+  sessionStorage.setItem("key:admin", key);
+  useKey(key, "admin");
+  setupSyncChip("sync-chip", { always: true });
+
+  let source;
+  try {
+    [source, buildings] = await Promise.all([load(), loadBuildings()]);
+  } catch (e) {
+    document.getElementById("tool-hint").textContent = `Daten konnten nicht geladen werden (${e.message}). Seite neu laden.`;
+    return;
+  }
+  if (source.from === "cache") {
+    const at = new Date(source.at).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" });
+    showToast(`Keine Verbindung. Stand vom ${at}`);
+  }
+
+  culler = createCuller(map, {
+    features: buildings,
+    layersById,
+    layerGroup: L.layerGroup().addTo(map),
+    styleFor,
+    onLayerCreated: (id, layer) => {
+      layer.on("click", () => onBuildingClick(id));
+      bindBadge(id, layer);
+    },
+  });
+  let scale = strokeScale();
+  map.on("zoomend", () => {
+    if (strokeScale() === scale) return;
+    scale = strokeScale();
+    culler.refresh();
+  });
+  wireDetail();
+  setBrushRadius(brushRadius);
+  renderTargets();
+  setTool("hand");
 })();

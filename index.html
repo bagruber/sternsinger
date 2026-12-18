@@ -17,6 +17,29 @@
 </head>
 <body>
 
+<!-- ── KEY GATE (only without the link the groups get) ────────── -->
+<div id="auth-gate" class="modal-backdrop hidden">
+  <form class="modal-box" id="auth-form">
+    <h2>Sternsinger</h2>
+    <p>Zugangsschlüssel eingeben. Er steht am Ende des Links, den deine Gruppe bekommen hat.</p>
+    <input type="password" id="auth-input" autocomplete="off" />
+    <div class="modal-actions">
+      <button class="btn-primary" id="auth-submit">Öffnen</button>
+    </div>
+    <div id="auth-error" class="auth-error hidden"></div>
+  </form>
+</div>
+
+<div id="load-error" class="modal-backdrop hidden">
+  <div class="modal-box">
+    <h2>Karte nicht geladen</h2>
+    <p>Es gibt gerade keine Verbindung, und auf diesem Gerät ist noch kein Stand gespeichert. Mit Netz einmal öffnen, danach geht es auch ohne.</p>
+    <div class="modal-actions">
+      <button class="btn-primary" onclick="location.reload()">Neu laden</button>
+    </div>
+  </div>
+</div>
+
 <!-- ── MAP ────────────────────────────────────────────────────── -->
 <div id="map"></div>
 
@@ -26,9 +49,7 @@
     <span id="group-label">–</span>
   </div>
   <div id="progress-chip" class="hidden" title="Fortschritt im eigenen Gebiet">0%</div>
-  <div id="sync-chip" class="hidden" title="Sync-Status">
-    <i data-lucide="cloud-off"></i><span class="sync-count"></span>
-  </div>
+  <div id="sync-chip" class="hidden"></div>
   <button id="amount-btn" title="Schicht-Betrag eintragen">
     <i data-lucide="euro"></i>
   </button>
@@ -91,7 +112,7 @@
 </div>
 
 <!-- ── GROUP MODAL ────────────────────────────────────────────── -->
-<div id="group-modal" class="modal-backdrop">
+<div id="group-modal" class="modal-backdrop hidden">
   <div class="modal-box">
     <h2>Gruppe wählen</h2>
     <p>Alle Markierungen werden dieser Gruppe zugeordnet.</p>
@@ -120,8 +141,8 @@
     </div>
 
     <div class="detail-section">
-      <label>Kommentar</label>
-      <textarea id="detail-comment" placeholder="optional"></textarea>
+      <label>Notiz zum Haus, für alle sichtbar</label>
+      <textarea id="detail-comment" placeholder="z. B. Spendenquittung gewünscht"></textarea>
     </div>
 
     <div class="modal-actions">

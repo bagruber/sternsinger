@@ -1,0 +1,238 @@
+/* css/admin.css — desktop first: a panel beside the map. */
+
+body.admin {
+  touch-action: auto;
+  --panel-w: 328px;
+}
+
+body.admin #map {
+  inset: 0 0 0 var(--panel-w);
+}
+
+#panel {
+  position: fixed;
+  inset: 0 auto 0 0;
+  width: var(--panel-w);
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+  overflow-y: auto;
+  font-size: 14px;
+}
+
+.panel-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 16px 12px;
+}
+.panel-head h1 { font-size: 16px; font-weight: 600; }
+.panel-head nav { display: flex; gap: 12px; font-size: 13px; }
+.panel-head a { color: var(--muted); }
+.panel-head a:hover { color: var(--text); }
+
+.panel-section {
+  padding: 12px 16px 14px;
+  border-top: 1px solid var(--border);
+}
+.panel-section h2 {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+
+kbd {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 1px 5px;
+  min-width: 20px;
+  text-align: center;
+}
+
+/* ── Tools ── */
+.tools {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.tool {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.tool svg { width: 16px; height: 16px; flex-shrink: 0; }
+.tool span { flex: 1; text-align: left; }
+.tool:hover { border-color: var(--muted); }
+.tool.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.tool.active kbd { color: #fff; border-color: rgba(255,255,255,0.45); }
+
+#tool-hint {
+  margin-top: 10px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted);
+  min-height: 2.9em;
+}
+
+#brush-size {
+  display: grid;
+  grid-template-columns: auto 1fr 52px;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+  font-size: 13px;
+}
+#brush-size[hidden] { display: none; }
+#brush-size input { accent-color: var(--accent); width: 100%; }
+#brush-size output { font-family: 'JetBrains Mono', monospace; font-size: 12px; text-align: right; color: var(--muted); }
+
+/* ── Targets ── */
+#target-list { display: flex; flex-direction: column; gap: 2px; }
+.target {
+  display: grid;
+  grid-template-columns: 18px 1fr auto 24px;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.target:hover { background: var(--bg); }
+.target.active { background: var(--bg); border-color: var(--swatch, var(--muted)); }
+.target .swatch {
+  width: 16px; height: 16px;
+  border-radius: 4px;
+  background: var(--swatch, transparent);
+  border: 1px solid rgba(255,255,255,0.25);
+}
+.target.none .swatch { background: #fff; border-color: #1c1e26; outline: 1px solid var(--muted); }
+.target.uninhabited .swatch { background: transparent; border: 1px dashed var(--muted); }
+.target.inhabited .swatch { background: var(--muted); }
+.target .count { font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--muted); }
+.target.none .count { color: var(--text); }
+.target.sep { margin-top: 8px; }
+.target kbd { padding: 1px 0; }
+
+/* With "Ansehen" nothing gets painted, so the choice of paint steps back. */
+#target-section.idle #target-list { opacity: 0.55; }
+
+/* ── Access ── */
+#access-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.access-chip {
+  padding: 5px 10px;
+  border-radius: 99px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.access-chip:hover { border-color: var(--swatch); color: var(--text); }
+.access-chip.active { background: var(--swatch); border-color: var(--swatch); color: #fff; }
+
+/* ── Building card ── */
+.detail-head { display: flex; justify-content: space-between; align-items: center; }
+#detail-close {
+  background: none; border: none; color: var(--muted); cursor: pointer; padding: 4px;
+}
+#detail-close svg { width: 16px; height: 16px; }
+#detail-meta { font-size: 12px; color: var(--muted); margin-bottom: 12px; word-break: break-word; }
+.field { display: block; margin-top: 12px; }
+.field > span { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.field select, .field textarea {
+  width: 100%;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  color: var(--text);
+  font: inherit;
+  resize: vertical;
+}
+.field select:focus, .field textarea:focus { outline: none; border-color: var(--accent); }
+.check { display: flex; align-items: center; gap: 8px; margin-top: 10px; cursor: pointer; }
+.check input { width: 16px; height: 16px; accent-color: var(--accent); }
+
+/* ── Foot: stays in view when the panel scrolls ── */
+.panel-foot {
+  margin-top: auto;
+  position: sticky;
+  bottom: 0;
+  padding: 10px 16px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+/* #undo-btn comes from style.css as a column for the phone bar. */
+body.admin #undo-btn {
+  flex-direction: row;
+  gap: 8px;
+  padding: 8px 10px;
+  font: inherit;
+  color: var(--text);
+}
+body.admin #sync-chip {
+  flex: 1;
+  border: none;
+  padding: 0;
+  background: none;
+  white-space: normal;
+  text-align: right;
+  line-height: 1.3;
+  cursor: default;
+}
+
+/* ── Map ── */
+body.admin[data-tool="brush"] #map { cursor: none; }
+body.admin[data-tool="area"] #map,
+body.admin[data-tool="area"] .leaflet-interactive { cursor: crosshair; }
+body.admin #toast { bottom: 24px; left: calc(var(--panel-w) + (100% - var(--panel-w)) / 2); }
+
+.leaflet-area-pane { pointer-events: none; }
+
+.note-badge {
+  width: 12px; height: 12px;
+  padding: 0;
+  border-radius: 50% 50% 50% 2px;
+  background: #0b0d14;
+  border: 2px solid #fff;
+  box-shadow: none;
+}
+.note-badge::before { display: none; }
+
+/* ── Narrow screens: the panel moves below the map ── */
+@media (max-width: 820px) {
+  body.admin #map { inset: 0 0 46vh 0; }
+  #panel {
+    inset: auto 0 0 0;
+    width: auto;
+    height: 46vh;
+    border-right: none;
+    border-top: 1px solid var(--border);
+  }
+  .tool kbd, .target kbd, #undo-btn kbd { display: none; }
+  .target { grid-template-columns: 18px 1fr auto; min-height: 40px; }
+  body.admin #toast { left: 50%; bottom: calc(46vh + 12px); }
+}

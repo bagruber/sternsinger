@@ -1,57 +1,19 @@
 // js/dashboard.js — read+write aggregate view across all groups.
-import {
-  fetchAllAnnotations,
-  fetchAllGroupAmounts,
-  fetchAllAssignments,
-  upsertGroupAmount
-} from "./api.js";
+import { state, facts, amountKey, commit, load, useKey, roleOf, fetchExport } from "./store.js";
+import { loadBuildings, isInhabited } from "./buildings.js";
 import { GROUP_NAMES as GROUPS, DAYS, PERIODS } from "./groups.js";
 import { setupSyncChip } from "./sync-chip.js";
-
-const PASSWORD = "sternsinger2027";
+import { askForKey } from "./ui.js";
 
 const filter = { day: "all", group: "all", period: "all" };
 let allAnnotations = [];
-let assignments = {};   // building_id → { group, priority } | undefined
-let amounts = new Map(); // `${group}|${day}|${period}` → { amount_cents, notes }
+const amounts = () => state.amounts;   // `${group}|${day}|${period}` → { amount_cents, notes }
+/** @type {import("./buildings.js").Building[]} */
+let buildings = [];
 let lastRefreshAt = 0;
 let refreshing = false;
 let buildingLayer;
-let buildingsGeoJSON = null;
 let map;
-
-// ─── Auth gate ───────────────────────────────────────────────────────────────
-function showGate() {
-  const gate = document.getElementById("auth-gate");
-  const input = document.getElementById("auth-input");
-  const submit = document.getElementById("auth-submit");
-  const err = document.getElementById("auth-error");
-
-  return new Promise(resolve => {
-    const tryAuth = () => {
-      if (input.value === PASSWORD) {
-        sessionStorage.setItem("dash_auth", "ok");
-        gate.style.display = "none";
-        resolve(true);
-      } else {
-        err.classList.remove("hidden");
-        input.value = "";
-        input.focus();
-      }
-    };
-    submit.addEventListener("click", tryAuth);
-    input.addEventListener("keydown", e => { if (e.key === "Enter") tryAuth(); });
-    input.focus();
-  });
-}
-
-async function authenticate() {
-  if (sessionStorage.getItem("dash_auth") === "ok") {
-    document.getElementById("auth-gate").style.display = "none";
-    return true;
-  }
-  return showGate();
-}
 
 // ─── Map ─────────────────────────────────────────────────────────────────────
 function initMap() {
@@ -120,19 +82,20 @@ function renderViews() {
 // what the user pokes at in the filter pills.
 function computeProgress() {
   const p = Object.fromEntries(GROUPS.map(g => [g, { painted: 0, assigned: 0 }]));
-  Object.values(assignments).forEach(a => {
-    if (p[a.group]) p[a.group].assigned++;
-  });
+  for (const b of buildings) {
+    const g = facts(b.id).group_id;
+    if (p[g] && isInhabited(b.id)) p[g].assigned++;
+  }
   allAnnotations.forEach(a => {
-    if (!a.color || !p[a.group_id]) return;
-    if (assignments[a.building_id]?.group === a.group_id) p[a.group_id].painted++;
+    if (!a.color || !p[a.group_id] || !isInhabited(a.building_id)) return;
+    if (facts(a.building_id).group_id === a.group_id) p[a.group_id].painted++;
   });
   return p;
 }
 
 function computeMoneyByGroup() {
   const m = Object.fromEntries(GROUPS.map(g => [g, 0]));
-  for (const [key, v] of amounts) {
+  for (const [key, v] of amounts()) {
     const [g] = key.split("|");
     if (m[g] != null) m[g] += v.amount_cents || 0;
   }
@@ -154,7 +117,7 @@ function renderMobileOverall() {
     { painted: 0, assigned: 0 }
   );
   const pct = totals.assigned ? Math.round(100 * totals.painted / totals.assigned) : 0;
-  const money = [...amounts.values()].reduce((s, v) => s + (v.amount_cents || 0), 0);
+  const money = [...amounts().values()].reduce((s, v) => s + (v.amount_cents || 0), 0);
   el.innerHTML = `
     <div class="overall-row">
       <div class="overall-big">${pct}<span class="overall-pct">%</span></div>
@@ -214,11 +177,11 @@ function renderSummary(rows) {
   const el = document.getElementById("dash-summary");
   const groups = new Set(rows.map(r => r.group_id)).size;
   const withTag = rows.filter(r => r.is_attention).length;
-  const withComment = rows.filter(r => r.comment).length;
+  const withNote = [...state.buildings.values()].filter(f => f.note).length;
   el.innerHTML = `
     <div><strong>${rows.length}</strong> Markierungen</div>
     <div><strong>${groups}</strong> Gruppen aktiv</div>
-    <div><strong>${withComment}</strong> Kommentare</div>
+    <div><strong>${withNote}</strong> Notizen</div>
     <div><strong>${withTag}</strong> Hinweise</div>
   `;
 }
@@ -243,27 +206,37 @@ function fillTable(blockId, data) {
   }).join("");
 }
 
+// Every building with a note (the admin's or a group's, e.g. a receipt that
+// was asked for) or with a group's "!". Notes carry no day, so of the filters
+// only the group applies: its territory, or its "!".
 function renderSpecialList(rows) {
   const list = document.getElementById("special-items");
-  const specials = rows.filter(r => r.is_attention);
-  if (specials.length === 0) {
-    list.innerHTML = `<li class="empty">Keine Hinweise.</li>`;
+  const marks = new Map(rows.filter(r => r.is_attention).map(r => [r.building_id, r]));
+  const ids = new Set(marks.keys());
+  for (const [id, f] of state.buildings) {
+    if (f.note && (filter.group === "all" || f.group_id === filter.group)) ids.add(id);
+  }
+  if (ids.size === 0) {
+    list.innerHTML = `<li class="empty">Keine Notizen oder Hinweise.</li>`;
     return;
   }
   list.innerHTML = "";
-  specials.forEach(a => {
+  for (const id of ids) {
+    const f = facts(id);
+    const a = marks.get(id);
     const li = document.createElement("li");
-    const periodTxt = a.period === "morning" ? "VM" : a.period === "afternoon" ? "NM" : "";
+    const periodTxt = a?.period === "morning" ? " VM" : a?.period === "afternoon" ? " NM" : "";
+    const mark = a ? ` · ! von ${escapeHtml(a.group_id)}, Tag ${a.day}${periodTxt}` : "";
     li.innerHTML = `
-      <span class="badge">!</span>
+      <span class="badge">${a ? "!" : "N"}</span>
       <div>
-        <div>${escapeHtml(a.group_id)} · Tag ${a.day}${periodTxt ? " " + periodTxt : ""}</div>
-        ${a.comment ? `<div class="meta">${escapeHtml(a.comment)}</div>` : ""}
+        <div>${escapeHtml(f.group_id ?? "ohne Gebiet")}${mark}</div>
+        ${f.note ? `<div class="meta">${escapeHtml(f.note)}</div>` : ""}
       </div>
     `;
-    li.addEventListener("click", () => flyToBuilding(a.building_id));
+    li.addEventListener("click", () => flyToBuilding(id));
     list.appendChild(li);
-  });
+  }
 }
 
 function flyToBuilding(buildingId) {
@@ -276,20 +249,12 @@ function flyToBuilding(buildingId) {
   });
 }
 
-async function ensureBuildings() {
-  if (!buildingsGeoJSON) {
-    const res = await fetch("./data/buildings.geojson");
-    buildingsGeoJSON = await res.json();
-  }
-}
-
-async function renderMap(rows) {
-  await ensureBuildings();
+function renderMap(rows) {
   const annById = new Map();
   rows.forEach(r => annById.set(r.building_id, r));
 
   if (buildingLayer) map.removeLayer(buildingLayer);
-  buildingLayer = L.geoJSON(buildingsGeoJSON, {
+  buildingLayer = L.geoJSON(buildings.map(b => b.feature), {
     filter: f => annById.has(f.properties.id),
     style: f => {
       const a = annById.get(f.properties.id);
@@ -302,14 +267,14 @@ async function renderMap(rows) {
         `Tag ${a.day}${a.period ? ` (${a.period === "morning" ? "vor" : "nach"} Mittag)` : ""}`
       ];
       if (a.is_attention) parts.push("! Wichtig");
-      if (a.comment) parts.push(`<em>${escapeHtml(a.comment)}</em>`);
+      const note = facts(a.building_id).note;
+      if (note) parts.push(`<em>${escapeHtml(note)}</em>`);
       layer.bindPopup(parts.join("<br/>"));
     }
   }).addTo(map);
 }
 
 // ─── Amounts matrix ──────────────────────────────────────────────────────────
-function amountKey(group, day, period) { return `${group}|${day}|${period}`; }
 
 function renderAmountsTable() {
   const table = document.getElementById("amounts-table");
@@ -333,7 +298,7 @@ function renderAmountsTable() {
     DAYS.forEach(d => {
       PERIODS.forEach(p => {
         const k = amountKey(group, d.n, p.id);
-        const cur = amounts.get(k) || { amount_cents: 0, notes: null };
+        const cur = amounts().get(k) || { amount_cents: 0, notes: null };
         const euros = cur.amount_cents ? (cur.amount_cents / 100).toFixed(2) : "";
         groupTotal += cur.amount_cents || 0;
         const hasNotes = cur.notes ? "has-notes" : "";
@@ -359,7 +324,7 @@ function renderAmountsTable() {
   let grand = 0;
   DAYS.forEach(d => {
     PERIODS.forEach(p => {
-      const sum = GROUPS.reduce((s, g) => s + (amounts.get(amountKey(g, d.n, p.id))?.amount_cents || 0), 0);
+      const sum = GROUPS.reduce((s, g) => s + (amounts().get(amountKey(g, d.n, p.id))?.amount_cents || 0), 0);
       grand += sum;
       foot += `<td class="col-total">${formatEuro(sum)}</td>`;
     });
@@ -383,8 +348,8 @@ function renderAmountsTable() {
 }
 
 function renderAmountsTotals() {
-  const total = [...amounts.values()].reduce((s, x) => s + (x.amount_cents || 0), 0);
-  const filled = [...amounts.values()].filter(x => x.amount_cents > 0).length;
+  const total = [...amounts().values()].reduce((s, x) => s + (x.amount_cents || 0), 0);
+  const filled = [...amounts().values()].filter(x => x.amount_cents > 0).length;
   document.getElementById("amounts-totals").innerHTML = `
     <div><strong>${formatEuro(total)}</strong> Gesamtsumme</div>
     <div><strong>${filled}</strong> ausgefüllte Felder</div>
@@ -401,12 +366,12 @@ function formatEuro(cents) {
   return (cents / 100).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €";
 }
 
-async function saveAmount(input) {
+function saveAmount(input) {
   const group = input.dataset.group;
   const day = +input.dataset.day;
   const period = input.dataset.period;
   const k = amountKey(group, day, period);
-  const cur = amounts.get(k) || { amount_cents: 0, notes: null };
+  const cur = amounts().get(k) || { amount_cents: 0, notes: null };
 
   const cents = input.value.trim() ? parseEuros(input.value) : 0;
   if (cents === null) {
@@ -415,35 +380,25 @@ async function saveAmount(input) {
   }
   if (cents === cur.amount_cents) return;
 
-  amounts.set(k, { ...cur, amount_cents: cents });
-  try {
-    await upsertGroupAmount({ group_id: group, day, period, amount_cents: cents, notes: cur.notes });
-  } catch (e) {
-    console.warn("amount save failed:", e.message);
-  }
+  commit({ op: "amount", group_id: group, day, period, amount_cents: cents, notes: cur.notes });
   renderAmountsTable();
 }
 
 // ─── Notes dialog ────────────────────────────────────────────────────────────
 function openNotesDialog(group, day, period) {
   const k = amountKey(group, day, period);
-  const cur = amounts.get(k) || { amount_cents: 0, notes: null };
+  const cur = amounts().get(k) || { amount_cents: 0, notes: null };
   const dlg = document.getElementById("notes-dialog");
   document.getElementById("notes-context").textContent = `${group} · Tag ${day} · ${period === "morning" ? "VM" : "NM"}`;
   const ta = document.getElementById("notes-input");
   ta.value = cur.notes || "";
   dlg.showModal();
 
-  dlg.onclose = async () => {
+  dlg.onclose = () => {
     if (dlg.returnValue !== "save") return;
     const notes = ta.value.trim() || null;
     if (notes === (cur.notes || null)) return;
-    amounts.set(k, { ...cur, notes });
-    try {
-      await upsertGroupAmount({ group_id: group, day, period, amount_cents: cur.amount_cents || 0, notes });
-    } catch (e) {
-      console.warn("notes save failed:", e.message);
-    }
+    commit({ op: "amount", group_id: group, day, period, amount_cents: cur.amount_cents || 0, notes });
     renderAmountsTable();
   };
 }
@@ -455,14 +410,17 @@ function escapeHtml(s) {
 function escapeAttr(s) { return escapeHtml(s).replace(/'/g, "&#39;"); }
 
 // ─── Boot ────────────────────────────────────────────────────────────────────
-window.addEventListener("load", () => {
-  if (window.lucide) lucide.createIcons();
-  setupSyncChip("sync-chip");
-});
+window.addEventListener("load", () => window.lucide?.createIcons());
 
 (async () => {
-  const ok = await authenticate();
-  if (!ok) return;
+  const key = await askForKey(
+    sessionStorage.getItem("key:dashboard"),
+    role => role === "dashboard" || role === "admin",
+    roleOf
+  );
+  sessionStorage.setItem("key:dashboard", key);
+  useKey(key, "dashboard");
+  setupSyncChip("sync-chip");
 
   initMap();
 
@@ -472,24 +430,17 @@ window.addEventListener("load", () => {
   renderViews();
   renderAmountsTable();
   wireRefreshButton();
+  document.getElementById("export-btn").addEventListener("click", downloadBackup);
   setInterval(updateLastRefreshLabel, 30 * 1000);
 })();
 
 // ─── Refresh ────────────────────────────────────────────────────────────────
 async function loadData() {
   try {
-    const [annRows, amtRows, assignRows] = await Promise.all([
-      fetchAllAnnotations(),
-      fetchAllGroupAmounts(),
-      fetchAllAssignments().catch(e => { console.warn("assignments load failed:", e.message); return []; })
-    ]);
-    allAnnotations = annRows;
-    amounts = new Map(amtRows.map(r => [amountKey(r.group_id, r.day, r.period), { amount_cents: r.amount_cents, notes: r.notes }]));
-    assignments = {};
-    assignRows.forEach(r => {
-      assignments[r.building_id] = { group: r.group_id, priority: !!r.is_priority };
-    });
-    lastRefreshAt = Date.now();
+    const [source] = await Promise.all([load(), loadBuildings().then(b => { buildings = b; })]);
+    allAnnotations = [...state.annotations.values()];
+    // Without a connection this is the last state this device saw.
+    lastRefreshAt = source.at;
     updateLastRefreshLabel();
     return true;
   } catch (e) {
@@ -519,6 +470,22 @@ function wireRefreshButton() {
   const btn = document.getElementById("refresh-btn");
   if (!btn) return;
   btn.addEventListener("click", refresh);
+}
+
+// Everything the server holds, log included, as one file to keep somewhere safe.
+async function downloadBackup() {
+  let data;
+  try {
+    data = await fetchExport();
+  } catch (e) {
+    alert("Sicherung fehlgeschlagen: " + e.message);
+    return;
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: "application/json" }));
+  a.download = `sternsinger-${new Date().toISOString().slice(0, 16).replace(/[T:]/g, "-")}.json`;
+  a.click();
+  URL.revokeObjectURL(a.href);
 }
 
 function relativeTime(ms) {

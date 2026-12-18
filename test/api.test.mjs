@@ -1,0 +1,198 @@
+// Runs the real api/index.php under `php -S` against a throwaway data folder.
+//   node --test test/
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const PORT = 8124;
+const URL_ = `http://127.0.0.1:${PORT}/api/`;
+const data = fs.mkdtempSync(path.join(os.tmpdir(), "sternsinger-test-"));
+let server;
+
+before(async () => {
+  server = spawn("php", ["-S", `127.0.0.1:${PORT}`, "-t", REPO], {
+    env: { ...process.env, STERNSINGER_CONFIG: path.join(REPO, "dev/config.php"), STERNSINGER_DATA: data },
+    stdio: "ignore",
+  });
+  for (let i = 0; i < 50; i++) {
+    try { await fetch(URL_); return; } catch { await new Promise(r => setTimeout(r, 100)); }
+  }
+  throw new Error("php -S did not start");
+});
+
+after(() => {
+  server.kill();
+  fs.rmSync(data, { recursive: true, force: true });
+});
+
+const get = (call, key) => fetch(`${URL_}?do=${call}`, { headers: key ? { "X-Key": key } : {} });
+const ops = (list, key) => fetch(`${URL_}?do=ops`, {
+  method: "POST",
+  headers: { "Content-Type": "application/json", "X-Key": key },
+  body: JSON.stringify({ ops: list }),
+});
+const state = async (key = "gruppe-dev") => (await get("state", key)).json();
+const mark = (id, more = {}) => ({
+  op: "mark", building_id: id, group_id: "Stadt", day: 1, period: "morning",
+  color: "#e74c3c", is_attention: false, ...more,
+});
+
+test("without a key, or with a wrong one, nothing is readable", async () => {
+  assert.equal((await get("state")).status, 401);
+  assert.equal((await get("state", "geraten")).status, 401);
+  assert.equal((await ops([mark("w1")], "geraten")).status, 401);
+});
+
+test("each key reports its role", async () => {
+  assert.deepEqual(await (await get("whoami", "gruppe-dev")).json(), { role: "group" });
+  assert.deepEqual(await (await get("whoami", "dashboard-dev")).json(), { role: "dashboard" });
+  assert.deepEqual(await (await get("whoami", "admin-dev")).json(), { role: "admin" });
+});
+
+test("a group marks a building, changes it and takes it back", async () => {
+  assert.equal((await ops([mark("w10")], "gruppe-dev")).status, 200);
+  assert.deepEqual((await state()).annotations, [
+    { building_id: "w10", group_id: "Stadt", day: 1, period: "morning", color: "#e74c3c", is_attention: false },
+  ]);
+
+  await ops([mark("w10", { day: 2, color: null, is_attention: true })], "gruppe-dev");
+  const [a] = (await state()).annotations;
+  assert.equal(a.day, 2);
+  assert.equal(a.color, null);
+  assert.equal(a.is_attention, true);
+
+  await ops([{ op: "unmark", building_id: "w10", group_id: "Stadt" }], "gruppe-dev");
+  assert.deepEqual((await state()).annotations, []);
+});
+
+test("sending the same batch twice changes nothing", async () => {
+  const batch = [mark("w20"), mark("w21")];
+  await ops(batch, "gruppe-dev");
+  await ops(batch, "gruppe-dev");
+  assert.equal((await state()).annotations.length, 2);
+  await ops([
+    { op: "unmark", building_id: "w20", group_id: "Stadt" },
+    { op: "unmark", building_id: "w21", group_id: "Stadt" },
+  ], "gruppe-dev");
+});
+
+test("territories, star and inhabited need the admin key", async () => {
+  for (const op of [
+    { op: "assign", ids: ["w30"], group_id: "Stadt" },
+    { op: "priority", ids: ["w30"], value: true },
+    { op: "inhabited", ids: ["w30"], value: false },
+    { op: "access", group_id: "Stadt", granted_group_id: "Bonau", value: true },
+  ]) {
+    assert.equal((await ops([op], "gruppe-dev")).status, 403, op.op);
+    assert.equal((await ops([op], "dashboard-dev")).status, 403, op.op);
+  }
+  assert.deepEqual((await state()).buildings, []);
+});
+
+test("a batch is all or nothing, and the reply names the bad op", async () => {
+  const res = await ops([mark("w40"), { op: "assign", ids: ["w40"], group_id: "Stadt" }], "gruppe-dev");
+  assert.equal(res.status, 403);
+  assert.equal((await res.json()).index, 1);
+  assert.deepEqual((await state()).annotations, []);
+
+  const bad = await ops([mark("w41"), mark("w42", { day: 7 }), mark("w43")], "gruppe-dev");
+  assert.equal(bad.status, 400);
+  assert.deepEqual(await bad.json(), { error: "day invalid", index: 1 });
+  assert.deepEqual((await state()).annotations, []);
+});
+
+test("malformed ops are rejected", async () => {
+  for (const op of [
+    { op: "drop-everything" },
+    mark("12345"),
+    mark("w1; DROP TABLE log"),
+    mark("w1", { color: "red" }),
+    mark("w1", { period: "night" }),
+    mark("w1", { is_attention: "yes" }),
+    { op: "assign", ids: "w1", group_id: "Stadt" },
+    { op: "assign", ids: ["w1"], group_id: "" },
+    { op: "note", building_id: "w1", note: "x".repeat(2001) },
+    { op: "amount", group_id: "Stadt", day: 1, period: "morning", amount_cents: -5 },
+    { op: "amount", group_id: "Stadt", day: 1, period: null, amount_cents: 5 },
+  ]) {
+    assert.equal((await ops([op], "admin-dev")).status, 400, JSON.stringify(op));
+  }
+});
+
+test("the admin assigns in bulk, stars, excludes and takes it all back", async () => {
+  await ops([
+    { op: "assign", ids: ["w50", "w51", "w52"], group_id: "Bonau" },
+    { op: "priority", ids: ["w51"], value: true },
+    { op: "inhabited", ids: ["w52"], value: false },
+  ], "admin-dev");
+  const byId = Object.fromEntries((await state()).buildings.map(b => [b.building_id, b]));
+  assert.deepEqual(byId.w50, { building_id: "w50", group_id: "Bonau", is_priority: false, inhabited: null, note: null });
+  assert.equal(byId.w51.is_priority, true);
+  assert.equal(byId.w52.inhabited, false);
+
+  // Reassigning keeps star and inhabited.
+  await ops([{ op: "assign", ids: ["w51", "w52"], group_id: "Stadt" }], "admin-dev");
+  const again = Object.fromEntries((await state()).buildings.map(b => [b.building_id, b]));
+  assert.equal(again.w51.group_id, "Stadt");
+  assert.equal(again.w51.is_priority, true);
+  assert.equal(again.w52.inhabited, false);
+
+  // Back to nothing: the rows disappear instead of lingering empty.
+  await ops([
+    { op: "assign", ids: ["w50", "w51", "w52"], group_id: null },
+    { op: "priority", ids: ["w51"], value: false },
+    { op: "inhabited", ids: ["w52"], value: null },
+  ], "admin-dev");
+  assert.deepEqual((await state()).buildings, []);
+});
+
+test("inhabited can be forced on as well as off", async () => {
+  await ops([{ op: "inhabited", ids: ["w60"], value: true }], "admin-dev");
+  assert.equal((await state()).buildings[0].inhabited, true);
+  await ops([{ op: "inhabited", ids: ["w60"], value: null }], "admin-dev");
+});
+
+test("the note is shared: a group writes it, the admin reads and clears it", async () => {
+  await ops([{ op: "note", building_id: "w70", note: "  Spendenquittung, Fam. Huber  " }], "gruppe-dev");
+  assert.equal((await state("admin-dev")).buildings[0].note, "Spendenquittung, Fam. Huber");
+  await ops([{ op: "note", building_id: "w70", note: "" }], "admin-dev");
+  assert.deepEqual((await state()).buildings, []);
+});
+
+test("access between groups switches on and off", async () => {
+  const on = { op: "access", group_id: "Stadt", granted_group_id: "Bonau", value: true };
+  await ops([on, on], "admin-dev");
+  assert.deepEqual((await state()).access, [{ group_id: "Stadt", granted_group_id: "Bonau" }]);
+  await ops([{ ...on, value: false }], "admin-dev");
+  assert.deepEqual((await state()).access, []);
+});
+
+test("amounts are kept per group, day and period", async () => {
+  const amount = { op: "amount", group_id: "Stadt", day: 1, period: "morning", amount_cents: 12350, notes: null };
+  await ops([amount], "gruppe-dev");
+  await ops([{ ...amount, amount_cents: 15000, notes: "nachgezählt" }], "dashboard-dev");
+  assert.deepEqual((await state()).amounts, [
+    { group_id: "Stadt", day: 1, period: "morning", amount_cents: 15000, notes: "nachgezählt" },
+  ]);
+});
+
+test("every applied op is in the log, rejected ones are not", async () => {
+  assert.equal((await get("export", "gruppe-dev")).status, 403);
+  const { log } = await (await get("export", "dashboard-dev")).json();
+  const logged = log.map(l => JSON.parse(l.op));
+  assert.ok(logged.some(o => o.op === "note" && o.note?.includes("Huber")));
+  assert.ok(logged.some(o => o.op === "assign" && o.ids.length === 3));
+  assert.ok(!logged.some(o => o.day === 7));
+  assert.ok(log.every(l => ["group", "dashboard", "admin"].includes(l.role)));
+});
+
+test("the first write of a day leaves a snapshot behind", () => {
+  const files = fs.readdirSync(path.join(data, "backup"));
+  assert.equal(files.length, 1);
+  assert.match(files[0], /^\d{4}-\d{2}-\d{2}\.sqlite$/);
+});

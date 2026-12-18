@@ -1,0 +1,10 @@
+# Hostinger schickt von sich aus kein Cache-Control. Browser schätzen die
+# Haltbarkeit dann selbst und zeigen nach einem Deploy tagelang alte Skripte.
+# no-cache heißt: jedes Mal beim Server nachfragen, meist kommt ein kurzes 304.
+<IfModule mod_headers.c>
+  <FilesMatch "\.(html|js|css|geojson)$">
+    Header set Cache-Control "no-cache"
+  </FilesMatch>
+</IfModule>
+
+Options -Indexes

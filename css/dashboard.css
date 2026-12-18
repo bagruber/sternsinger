@@ -51,7 +51,7 @@ body.dashboard {
 
 .back-link svg { width: 16px; height: 16px; }
 
-#refresh-btn {
+#refresh-btn, #export-btn {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -65,8 +65,8 @@ body.dashboard {
   margin-left: 8px;
   transition: color 0.15s, border-color 0.15s;
 }
-#refresh-btn:hover { color: var(--text); border-color: var(--accent); }
-#refresh-btn svg { width: 14px; height: 14px; }
+#refresh-btn:hover, #export-btn:hover { color: var(--text); border-color: var(--accent); }
+#refresh-btn svg, #export-btn svg { width: 14px; height: 14px; }
 #refresh-btn.spinning svg {
   animation: dash-spin 0.8s linear infinite;
 }
@@ -357,14 +357,6 @@ body.dashboard {
 /* ── MOBILE-ONLY OVERVIEW ──
    Hidden on desktop entirely so the existing layout is untouched. */
 .mobile-only { display: none; }
-
-/* ── AUTH ── */
-.auth-error {
-  margin-top: 8px;
-  font-size: 12px;
-  color: #e74c3c;
-}
-.auth-error.hidden { display: none; }
 
 /* ── NOTES DIALOG ── */
 #notes-dialog {

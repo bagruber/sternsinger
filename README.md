@@ -1,103 +1,113 @@
-# Gebäude-Marker
+# Sternsinger
 
-Mobile Web-App zum Markieren und Kommentieren von Gebäuden auf einer Karte.
+Karte für die Sternsinger-Aktion in Moosburg: Jede Gruppe sieht ihr Gebiet,
+malt die besuchten Häuser an und trägt ein, was sie gesammelt hat.
 
----
+Drei Seiten, drei Schlüssel:
 
-## Features
+| Seite | Wer | Was |
+|---|---|---|
+| `index.html` | die Gruppen, am Handy | Häuser anmalen, „!“ setzen, Notiz zum Haus, Betrag je Halbtag |
+| `admin.html` | wer einteilt, am Desktop | Gebiete zuweisen, Häuser als nicht bewohnt ausnehmen, Stern, Notiz, Freigaben zwischen Gruppen |
+| `dashboard.html` | das Orga-Team | Fortschritt, Gelder, Notizen, Sicherung herunterladen |
 
-- 🖌️ **Malen** – Gebäude per Fingerwisch einfärben
-- 🧹 **Löschen** – Markierungen entfernen
-- ☝️ **Einzeln** – Einzelnes Gebäude toggeln
-- ↩️ **Undo** – Letzte Aktion rückgängig machen
-- 💬 **Kommentar** – Long-Press auf Gebäude für Kommentar
-- 👥 **Gruppen** – Mehrere Nutzergruppen, jede mit eigenen Markierungen
+Die Gruppen bekommen einen Link, an dessen Ende `#k=<Schlüssel>` steht. Das
+Handy merkt ihn sich, danach reicht die nackte Adresse. Der Teil hinter `#`
+geht nie an den Server und landet in keinem Log.
 
----
+## Aufbau
 
-## Schnellstart
+Kein Build, kein Framework: HTML, CSS und ES-Module, wie sie im Repo liegen.
 
-### 1. Supabase einrichten
-
-1. Konto anlegen auf [supabase.com](https://supabase.com) (kostenlos)
-2. Neues Projekt erstellen
-3. Im Dashboard → **SQL Editor** → Inhalt von `supabase_schema.sql` einfügen und ausführen
-4. Unter **Project Settings → API** die Werte kopieren:
-   - `Project URL` → `SUPABASE_URL`
-   - `anon public key` → `SUPABASE_ANON_KEY`
-
-### 2. API-Keys eintragen
-
-In `js/api.js` die Platzhalter ersetzen:
-
-```js
-const SUPABASE_URL = "https://DEIN-PROJEKT.supabase.co";
-const SUPABASE_ANON_KEY = "DEIN_ANON_KEY";
+```
+index.html, admin.html, dashboard.html
+css/
+js/
+  store.js       die Daten: halten, ändern, mit dem Server abgleichen
+  buildings.js   Gebäude-Umrisse und was als „nicht bewohnt“ startet
+  brush.js       Pinsel für Finger und Maus
+  map-util.js    nur zeichnen, was im Bild ist; Treffer unter dem Pinsel
+  app.js, admin.js, dashboard.js   je eine Seite
+api/index.php    die ganze API, eine Datei
+data/buildings.geojson   6.980 Gebäude aus OpenStreetMap
+test/            Tests gegen die echte API
+dev/config.php   Schlüssel für lokal
 ```
 
-### 3. Gebäudedaten ziehen
+## Daten
+
+Eine SQLite-Datei auf dem Server, neben `public_html`, also per HTTP nicht
+erreichbar.
+
+Jede Änderung ist eine Op: „setze das auf jenes“. Der Client wendet sie sofort
+lokal an und schreibt sie in eine Warteschlange im `localStorage`, bevor
+irgendein Netz im Spiel ist. Gesendet wird, sobald es Verbindung gibt. Ein
+Handy im Funkloch, ein Reload oder ein gesperrter Bildschirm verlieren deshalb
+nichts. Ops darf man doppelt senden, sie setzen nur.
+
+Was der Server zusätzlich tut:
+
+- **Verlauf.** Jede angewandte Op steht mit Zeit und Rolle in der Tabelle
+  `log`. Aus ihm lässt sich jeder frühere Stand nachbauen.
+- **Tagesstand.** Vor dem ersten Schreiben eines Tages legt er eine Kopie der
+  Datenbank nach `sternsinger-daten/backup/JJJJ-MM-TT.sqlite`, die letzten 30
+  bleiben liegen.
+- **Sicherung von Hand.** Der Knopf mit dem Pfeil im Dashboard lädt alles samt
+  Verlauf als JSON herunter. Während der Aktion abends einmal drücken.
+
+Lehnt der Server eine Op ab, bleibt sie auf dem Gerät liegen und die
+Sync-Anzeige sagt es. Nichts wird still verworfen.
+
+### Nicht bewohnt
+
+Garagen, Schuppen, Carports, Trafohäuschen und Ähnliches sowie `industrial`,
+`manufacture` und `warehouse` starten als nicht bewohnt (Liste in
+`js/buildings.js`, rund 1.230 Gebäude). Der Pinsel der Gruppen überspringt
+sie, und sie zählen beim Fortschritt nicht mit. Im Admin lässt sich jedes
+Gebäude in beide Richtungen umstellen.
+
+## Lokal
+
+Braucht `php` (mit `pdo_sqlite`) und `node` im PATH, sonst nichts.
+
+```bash
+STERNSINGER_CONFIG="$PWD/dev/config.php" php -S 127.0.0.1:8080
+node --test
+```
+
+Der Pfad zur Config muss absolut sein: `php -S` führt die API aus ihrem
+eigenen Ordner aus.
+
+Dann <http://127.0.0.1:8080/#k=gruppe-dev>. Die Schlüssel für lokal sind
+`gruppe-dev`, `dashboard-dev` und `admin-dev`, die Daten liegen in `dev/daten/`.
+
+## Deploy
+
+Jeder Push auf `main` läuft durch `.github/workflows/deploy.yml`: Tests, dann
+`rsync` per SSH auf eine eigene Hostinger-Seite mit temporärer Adresse. Von
+Hand gestartet ist es zuerst ein Probelauf, der nur auflistet.
+
+Secrets (Settings → Secrets and variables → Actions):
+
+| | |
+|---|---|
+| `SSH_HOST`, `SSH_PORT`, `SSH_USER` | aus hPanel, SSH Access |
+| `DEPLOY_PATH` | `/home/<user>/domains/<adresse>.hostingersite.com/public_html` |
+| `DEPLOY_SSH_KEY` | privater Teil des Schlüsselpaars `sternsinger-deploy`, öffentlicher Teil in hPanel |
+| `KEY_GROUP`, `KEY_DASHBOARD`, `KEY_ADMIN` | Zugangsschlüssel im Klartext, der Deploy hasht sie |
+
+Die Adresse der Seite steht bewusst nur im Secret: Dieses Repo ist öffentlich.
+
+**Schlüssel wechseln:** das Secret überschreiben, dann den Deploy von Hand
+starten. Handys mit dem alten Gruppen-Schlüssel fragen beim nächsten Öffnen
+nach dem neuen; was auf ihnen noch wartet, bleibt liegen und geht danach raus.
+
+## Gebäudedaten neu ziehen
 
 ```bash
 node scripts/fetch-buildings.mjs
 ```
 
-Holt alle Gebäude im Stadtgebiet Moosburg a.d. Isar aus OpenStreetMap und schreibt `data/buildings.geojson`. Anderes Gebiet: `AREA_NAME` im Skript anpassen.
-
-### 4. GitHub Pages deployen
-
-```bash
-# Neues GitHub Repository erstellen (z.B. "gebaude-marker")
-# Alle Dateien hochladen
-
-# Dann: Settings → Pages → Source: "main" branch / root
-# Die App ist dann unter https://DEIN-USERNAME.github.io/gebaude-marker erreichbar
-```
-
----
-
-## Bedienung
-
-| Geste | Funktion |
-|-------|----------|
-| 1 Finger ziehen | Malen / Löschen (je nach Modus) |
-| 2 Finger | Karte navigieren |
-| Long Press | Kommentar öffnen |
-| Zoom < 17 | Malen deaktiviert |
-
----
-
-## Projektstruktur
-
-```
-/
-├── index.html              # Haupt-HTML
-├── css/
-│   └── style.css           # App-Styles
-├── js/
-│   ├── app.js              # Haupt-Logik (Karte, Touch, State)
-│   └── api.js              # Supabase API Client
-├── data/
-│   └── buildings.geojson   # Gebäude-Polygone (von scripts/fetch-buildings.mjs erzeugt)
-├── scripts/
-│   └── fetch-buildings.mjs # OSM Overpass → GeoJSON
-└── supabase_schema.sql     # Datenbank-Schema (einmalig ausführen)
-```
-
----
-
-## Nächste Schritte
-
-- [ ] Touch-Painting blockt Map-Pan zuverlässig (aktuell Race-Condition)
-- [ ] Undo stellt auch gelöschte Kommentare wieder her
-- [ ] Magic Link Auth (Supabase Auth) statt localStorage-Gruppen-ID
-- [ ] Realtime-Sync via Supabase Channels (mehrere Nutzer gleichzeitig)
-- [ ] Multi-Gruppen Overlay (alle Gruppen gleichzeitig anzeigen)
-- [ ] Export als GeoJSON mit Annotationen
-
----
-
-## Technologie
-
-- **Frontend**: Vanilla JS (ES Modules), Leaflet
-- **Backend**: Supabase (PostgreSQL + REST API)
-- **Hosting**: GitHub Pages
+Holt alle Gebäude im Stadtgebiet aus OpenStreetMap. **Nicht zwischen
+Einteilung und Aktion**: Zuweisungen hängen an den OSM-IDs, und was in OSM
+inzwischen neu gezeichnet wurde, verlöre sein Gebiet.
