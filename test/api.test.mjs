@@ -196,3 +196,92 @@ test("the first write of a day leaves a snapshot behind", () => {
   assert.equal(files.length, 1);
   assert.match(files[0], /^\d{4}-\d{2}-\d{2}\.sqlite$/);
 });
+
+const post = (call, body, key = "admin-dev") => fetch(`${URL_}?do=${call}`, {
+  method: "POST",
+  headers: { "Content-Type": "application/json", "X-Key": key },
+  body: JSON.stringify(body),
+});
+
+test("the list of groups starts with eight and only the admin changes it", async () => {
+  assert.deepEqual((await state()).groups.map(g => g.name),
+    ["Stadt", "Feldkirchner Au", "Neustadt I", "Neustadt II", "Bonau", "Westerberg", "Oberes Gereuth", "Unteres Gereuth"]);
+  assert.equal((await ops([{ op: "group", name: "Thalbach", slot: 8 }], "gruppe-dev")).status, 403);
+  assert.equal((await ops([{ op: "group", name: "Thalbach", slot: 8 }], "admin-dev")).status, 200);
+  assert.deepEqual((await state()).groups.at(-1), { name: "Thalbach", slot: 8 });
+  assert.equal((await ops([{ op: "group", name: "Bonau", slot: null }], "admin-dev")).status, 200);
+  assert.equal((await state()).groups.some(g => g.name === "Bonau"), false);
+  // a new group takes the freed place
+  assert.equal((await ops([{ op: "group", name: "Bonau Süd", slot: 4 }, { op: "group", name: "Thalbach", slot: null }], "admin-dev")).status, 200);
+  assert.deepEqual((await state()).groups[4], { name: "Bonau Süd", slot: 4 });
+  for (const bad of [{ name: "" }, { name: "a|b", slot: 1 }, { name: "·x", slot: 1 }, { name: " x", slot: 1 }, { name: "x", slot: -1 }, { name: "x", slot: "1" }]) {
+    assert.equal((await ops([{ op: "group", ...bad }], "admin-dev")).status, 400, JSON.stringify(bad));
+  }
+});
+
+test("the log keeps the device's time next to the arrival time", async () => {
+  const at = "2027-01-03T09:15:42.123Z";
+  assert.equal((await ops([{ ...mark("w300"), at, cid: "x" }], "gruppe-dev")).status, 200);
+  assert.equal((await ops([{ ...mark("w301"), at: "gestern" }], "gruppe-dev")).status, 400);
+  const { log } = await (await get("export", "admin-dev")).json();
+  const line = log.at(-1);
+  assert.equal(line.client_at, at);
+  assert.match(line.at, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
+  assert.deepEqual(JSON.parse(line.op), mark("w300"));   // neither cid nor at inside
+});
+
+test("a save holds the division, loading it leaves marks and amounts alone", async () => {
+  assert.equal((await get("saves", "dashboard-dev")).status, 403);
+  assert.equal((await post("reset", { scope: "all" }, "dashboard-dev")).status, 403);
+
+  await ops([
+    { op: "assign", ids: ["w400", "w401"], group_id: "Stadt" },
+    { op: "note", building_id: "w400", note: "alt" },
+    { op: "access", group_id: "Stadt", granted_group_id: "Westerberg", value: true },
+  ], "admin-dev");
+  const before = await state();
+  let { saves } = await (await post("save", { name: "Variante A" })).json();
+  assert.equal(saves.length, 1);
+  assert.equal(saves[0].name, "Variante A");
+  assert.equal(saves[0].notes_lost, 0);
+  const id = saves[0].id;
+
+  // the division moves on, a group marks a house and writes a note
+  await ops([
+    { op: "assign", ids: ["w400"], group_id: "Westerberg" },
+    { op: "group", name: "Neu", slot: 9 },
+    { op: "access", group_id: "Stadt", granted_group_id: "Westerberg", value: false },
+  ], "admin-dev");
+  await ops([mark("w401"), { op: "note", building_id: "w401", note: "Spendenquittung" }, { op: "note", building_id: "w400", note: "neu" }], "gruppe-dev");
+  ({ saves } = await (await get("saves", "admin-dev")).json());
+  assert.equal(saves[0].notes_lost, 2);
+
+  assert.equal((await post("load", { id: 999 })).status, 404);
+  assert.equal((await post("load", { id })).status, 200);
+  const after = await state();
+  assert.deepEqual(after.groups, before.groups);
+  assert.deepEqual(after.buildings, before.buildings);
+  assert.deepEqual(after.access, before.access);
+  assert.ok(after.annotations.some(a => a.building_id === "w401"), "the mark made after the save is still there");
+  assert.ok(fs.readdirSync(path.join(data, "backup")).some(f => f.endsWith("-vor-laden.sqlite")));
+
+  ({ saves } = await (await post("unsave", { id })).json());
+  assert.deepEqual(saves, []);
+});
+
+test("reset empties the marks, or everything but the list of groups", async () => {
+  await ops([{ op: "amount", group_id: "Stadt", day: 1, period: "morning", amount_cents: 500, notes: null }], "gruppe-dev");
+  assert.equal((await post("reset", { scope: "bisschen" })).status, 400);
+  assert.equal((await post("reset", { scope: "marks" })).status, 200);
+  let s = await state();
+  assert.deepEqual([s.annotations, s.amounts], [[], []]);
+  assert.ok(s.buildings.length > 0);
+
+  assert.equal((await post("reset", { scope: "all" })).status, 200);
+  s = await state();
+  assert.deepEqual([s.buildings, s.access], [[], []]);
+  assert.ok(s.groups.length > 0);
+  assert.ok(fs.readdirSync(path.join(data, "backup")).some(f => f.endsWith("-vor-reset.sqlite")));
+  const { log } = await (await get("export", "admin-dev")).json();
+  assert.deepEqual(JSON.parse(log.at(-1).op), { op: "reset", scope: "all" });
+});

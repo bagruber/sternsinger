@@ -55,11 +55,16 @@
   <section class="panel-section" id="target-section">
     <h2>Malen mit</h2>
     <div id="target-list"></div>
+    <form id="group-add">
+      <input id="group-name" type="text" maxlength="40" placeholder="Neue Gruppe" aria-label="Name der neuen Gruppe" autocomplete="off" />
+      <button type="submit">Hinzufügen</button>
+    </form>
   </section>
 
   <section class="panel-section" id="access-section" hidden>
     <h2><span id="access-group"></span> darf auch malen bei</h2>
     <div id="access-row"></div>
+    <button type="button" id="group-remove">Gruppe löschen</button>
   </section>
 
   <section class="panel-section" id="detail" hidden>
@@ -82,11 +87,45 @@
 
   <footer class="panel-foot">
     <button id="undo-btn"><i data-lucide="undo-2"></i><span>Rückgängig</span><kbd>Strg Z</kbd></button>
+    <button id="saves-btn" title="Speicherstände und Zurücksetzen"><i data-lucide="save"></i><span>Stände</span></button>
     <div id="sync-chip"></div>
   </footer>
 </aside>
 
 <div id="map"></div>
+
+<dialog id="saves-dialog" data-step="list">
+  <div class="step-list">
+    <div class="detail-head">
+      <h2>Speicherstände</h2>
+      <button id="saves-close" title="Schließen"><i data-lucide="x"></i></button>
+    </div>
+    <p class="lead">Ein Stand hält Gruppen, Einteilung, bewohnt, Stern, Notizen und Zugriffe fest. Was die Gruppen unterwegs markieren und die Beträge gehören nicht dazu und bleiben beim Laden stehen.</p>
+    <form id="save-form">
+      <input id="save-name" type="text" maxlength="60" placeholder="Name (optional)" aria-label="Name des Speicherstands" autocomplete="off" />
+      <button type="submit">Jetzigen Stand speichern</button>
+    </form>
+    <ul id="saves-list"></ul>
+    <p id="saves-empty" class="lead" hidden>Noch kein Stand gespeichert.</p>
+    <p id="saves-status" role="status"></p>
+    <h3>Zurücksetzen</h3>
+    <div class="reset-row">
+      <button type="button" data-reset="marks">Markierungen und Beträge leeren</button>
+      <button type="button" data-reset="all">Alles leeren</button>
+    </div>
+  </div>
+  <div class="step-confirm">
+    <p id="confirm-text"></p>
+    <p class="lead">Der Server legt vorher in jedem Fall eine vollständige Kopie der Datenbank ab.</p>
+    <div class="confirm-row">
+      <button type="button" id="confirm-safe" class="primary"></button>
+      <button type="button" id="confirm-plain" class="danger"></button>
+      <button type="button" id="confirm-cancel">Abbrechen</button>
+    </div>
+  </div>
+  <p class="step-busy">Einen Moment …</p>
+</dialog>
+
 <div id="toast"></div>
 
 <script type="module" src="js/admin.js"></script>

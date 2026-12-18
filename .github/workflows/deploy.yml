@@ -48,7 +48,12 @@ jobs:
           mkdir -p ~/.ssh
           printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
-          ssh-keyscan -p "$SSH_PORT" "$SSH_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          # Der Abruf des Host-Schlüssels schlug am 18.12.2026 einmal ohne Grund fehl.
+          for versuch in 1 2 3 4; do
+            ssh-keyscan -T 15 -p "$SSH_PORT" "$SSH_HOST" > ~/.ssh/known_hosts 2>/dev/null && [ -s ~/.ssh/known_hosts ] && exit 0
+            sleep 5
+          done
+          echo "Host-Schlüssel nicht abrufbar"; exit 1
 
       - name: Nach public_html spiegeln
         env:

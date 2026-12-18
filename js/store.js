@@ -35,6 +35,7 @@
  *   | {op:"unmark", building_id:string, group_id:string}
  *   | {op:"access", group_id:string, granted_group_id:string, value:boolean}
  *   | {op:"amount", group_id:string, day:number, period:string, amount_cents:number, notes:string|null}
+ *   | {op:"group", name:string, slot:number|null}
  * } Op
  */
 
@@ -43,6 +44,8 @@ const CACHE = "stateCache";
 const MAX_BATCH_CHARS = 400_000;
 
 export const state = {
+  /** @type {{name:string, slot:number}[]} in list order; slot null in an op = not on the list */
+  groups: [],
   /** @type {Map<string, BuildingFacts>} */
   buildings: new Map(),
   /** @type {Map<string, Annotation>} keyed by annKey() */
@@ -97,7 +100,7 @@ function apply(op) {
     case "inhabited": setFact(op.ids, "inhabited", op.value); break;
     case "note":      setFact([op.building_id], "note", op.note?.trim() || null); break;
     case "mark": {
-      const { op: _, cid: __, ...ann } = op;
+      const { op: _, cid: __, at: ___, ...ann } = op;
       state.annotations.set(annKey(op.building_id, op.group_id), ann);
       break;
     }
@@ -109,6 +112,11 @@ function apply(op) {
     }
     case "amount":
       state.amounts.set(amountKey(op.group_id, op.day, op.period), { amount_cents: op.amount_cents, notes: op.notes });
+      break;
+    case "group":
+      state.groups = state.groups.filter(g => g.name !== op.name);
+      if (op.slot !== null) state.groups.push({ name: op.name, slot: op.slot });
+      state.groups.sort((a, b) => a.slot - b.slot || a.name.localeCompare(b.name));
       break;
   }
 }
@@ -177,6 +185,8 @@ function inverse(op) {
       const old = state.amounts.get(amountKey(op.group_id, op.day, op.period));
       return [{ ...op, amount_cents: old?.amount_cents ?? 0, notes: old?.notes ?? null }];
     }
+    case "group":
+      return [{ op: "group", name: op.name, slot: state.groups.find(g => g.name === op.name)?.slot ?? null }];
   }
 }
 
@@ -188,7 +198,9 @@ function inverse(op) {
  * @param {...Op} ops @returns {Op[]}
  */
 export function commit(...ops) {
-  const queued = ops.map(op => ({ ...op, cid: crypto.randomUUID() }));
+  // `at` is this device's clock: an op queued in a dead spot reaches the server later.
+  const at = new Date().toISOString();
+  const queued = ops.map(op => ({ ...op, cid: crypto.randomUUID(), at }));
   write("queue", [...read("queue"), ...queued]);
   const undo = [];
   for (const op of ops) {
@@ -252,6 +264,7 @@ export function drain() {
 
 // ─── Loading ─────────────────────────────────────────────────────────────────
 function fill(rows) {
+  state.groups = rows.groups ?? [];   // ?? []: a state cached before groups were stored
   state.buildings = new Map(rows.buildings.map(({ building_id, ...f }) => [building_id, f]));
   state.annotations = new Map(rows.annotations.map(a => [annKey(a.building_id, a.group_id), a]));
   state.access = new Set(rows.access.map(a => `${a.group_id}|${a.granted_group_id}`));
@@ -287,6 +300,20 @@ export function load() {
     announce();
     return source;
   }).then(source => { drain(); return source; });
+}
+
+/**
+ * Saves, load and reset (admin key). These act on the server at once and are
+ * never queued: a reset that fires an hour later would be a disaster.
+ * @param {"saves"|"save"|"load"|"unsave"|"reset"} call  @param {object} [body] POST when given
+ */
+export async function adminCall(call, body) {
+  const res = await fetch(`${API}?do=${call}`, body
+    ? { method: "POST", headers: { "Content-Type": "application/json", "X-Key": key }, body: JSON.stringify(body) }
+    : { headers: { "X-Key": key } });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
 }
 
 /** Everything including the log, for a backup file. Dashboard or admin key. */

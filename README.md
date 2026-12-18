@@ -8,7 +8,7 @@ Drei Seiten, drei Schlüssel:
 | Seite | Wer | Was |
 |---|---|---|
 | `index.html` | die Gruppen, am Handy | Häuser anmalen, „!“ setzen, Notiz zum Haus, Betrag je Halbtag |
-| `admin.html` | wer einteilt, am Desktop | Gebiete zuweisen, Häuser als nicht bewohnt ausnehmen, Stern, Notiz, Freigaben zwischen Gruppen |
+| `admin.html` | wer einteilt, am Desktop | Gruppen anlegen und löschen, Gebiete zuweisen, Häuser als nicht bewohnt ausnehmen, Stern, Notiz, Freigaben zwischen Gruppen, Speicherstände, Zurücksetzen |
 | `dashboard.html` | das Orga-Team | Fortschritt, Gelder, Notizen, Sicherung herunterladen |
 
 Die Gruppen bekommen einen Link, an dessen Ende `#k=<Schlüssel>` steht. Das
@@ -25,6 +25,8 @@ css/
 js/
   store.js       die Daten: halten, ändern, mit dem Server abgleichen
   buildings.js   Gebäude-Umrisse und was als „nicht bewohnt“ startet
+  groups.js      Gebietsfarben, Tagesfarben, Halbtage (die Gruppen selbst sind Daten)
+  saves.js       Dialog für Speicherstände und Zurücksetzen im Admin
   brush.js       Pinsel für Finger und Maus
   map-util.js    nur zeichnen, was im Bild ist; Treffer unter dem Pinsel
   app.js, admin.js, dashboard.js   je eine Seite
@@ -47,13 +49,30 @@ nichts. Ops darf man doppelt senden, sie setzen nur.
 
 Was der Server zusätzlich tut:
 
-- **Verlauf.** Jede angewandte Op steht mit Zeit und Rolle in der Tabelle
-  `log`. Aus ihm lässt sich jeder frühere Stand nachbauen.
+- **Verlauf.** Jede angewandte Op steht mit Rolle und zwei Zeiten in der
+  Tabelle `log`: `client_at` ist die Uhr des Geräts in dem Moment, in dem
+  jemand getippt hat, `at` die Ankunft am Server. Beide in UTC mit
+  Millisekunden. Im Funkloch liegen sie auseinander; für Auswertungen zählt
+  `client_at`. Aus dem Verlauf lässt sich jeder frühere Stand nachbauen.
 - **Tagesstand.** Vor dem ersten Schreiben eines Tages legt er eine Kopie der
   Datenbank nach `sternsinger-daten/backup/JJJJ-MM-TT.sqlite`, die letzten 30
   bleiben liegen.
 - **Sicherung von Hand.** Der Knopf mit dem Pfeil im Dashboard lädt alles samt
   Verlauf als JSON herunter. Während der Aktion abends einmal drücken.
+
+## Speicherstände und Zurücksetzen
+
+Im Admin unter „Stände“. Ein Speicherstand hält fest, was der Admin
+entscheidet: Gruppen, Einteilung, bewohnt, Stern, Notizen, Freigaben. Was die
+Gruppen unterwegs markieren und die Beträge stecken in keinem Stand. Laden
+ersetzt die Einteilung für alle Geräte und kann deshalb keinen Besuch
+überschreiben. Notizen, die seit dem Speichern dazukamen, gingen dabei
+verloren; der Dialog zählt sie vorher.
+
+Zurücksetzen gibt es in zwei Stufen: nur Markierungen und Beträge, oder
+alles bis auf die Liste der Gruppen. Vor jedem Laden und Zurücksetzen legt der
+Server eine vollständige Kopie nach `backup/JJJJ-MM-TT-HHMMSS-vor-laden.sqlite`
+bzw. `…-vor-reset.sqlite`. Zurückspielen geht nur von Hand per SSH.
 
 Lehnt der Server eine Op ab, bleibt sie auf dem Gerät liegen und die
 Sync-Anzeige sagt es. Nichts wird still verworfen.

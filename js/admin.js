@@ -5,13 +5,14 @@
 // (give to a group, take away, mark as not inhabited or inhabited).
 // "Ansehen" picks nothing and opens a single building's card instead.
 
-import { GROUPS, GROUP_COLOR } from "./groups.js";
+import { groupColor } from "./groups.js";
 import { state, facts, commit, load, useKey, roleOf, drain } from "./store.js";
 import { loadBuildings, isInhabited, typeOf } from "./buildings.js";
 import { setupBrush } from "./brush.js";
 import { createCuller } from "./map-util.js";
 import { setupSyncChip } from "./sync-chip.js";
 import { showToast, askForKey } from "./ui.js";
+import { setupSaves } from "./saves.js";
 
 const MIN_BRUSH_ZOOM = 14;
 const CLOSE_PX = 12;            // a click this near the first corner closes the area
@@ -27,7 +28,7 @@ const HINTS = {
 };
 
 let tool = "hand";
-let target = localStorage.getItem("adminTarget") || GROUPS[0].id;
+let target = localStorage.getItem("adminTarget") || NONE;
 let brushRadius = +localStorage.getItem("adminBrush") || 40;
 let selected = null;            // building id shown in the card
 const history = [];             // one entry per action: the ops that undo it
@@ -57,7 +58,7 @@ const strokeScale = () => (map.getZoom() >= 16 ? 1 : map.getZoom() === 15 ? 0.6 
 /** @param {import("./store.js").BuildingFacts} f */
 function styleOf(f, inhabited, isSelected) {
   const k = strokeScale();
-  const fill = f.group_id ? (GROUP_COLOR[f.group_id] || NEUTRAL) : null;
+  const fill = f.group_id ? (groupColor(f.group_id) || NEUTRAL) : null;
   let s;
   if (!inhabited)  s = { color: "#555", weight: 0.6 * k, dashArray: "3 3", fillColor: fill || NEUTRAL, fillOpacity: fill ? 0.22 : 0.12 };
   else if (fill)   s = { color: "#1c1e26", weight: 1 * k, dashArray: null, fillColor: fill, fillOpacity: 0.78 };
@@ -87,7 +88,7 @@ function bindBadge(id, layer) {
 
 // ─── Targets ─────────────────────────────────────────────────────────────────
 const isGroup = (t) => t[0] !== "·";
-const targetColor = () => (isGroup(target) ? GROUP_COLOR[target] : NEUTRAL);
+const targetColor = () => (isGroup(target) ? groupColor(target) : NEUTRAL);
 
 /** The op that brings `ids` to the current target. */
 function opFor(ids) {
@@ -129,7 +130,7 @@ function applyTo(ids) {
 }
 
 function renderTargets() {
-  const perGroup = Object.fromEntries(GROUPS.map(g => [g.id, 0]));
+  const perGroup = Object.fromEntries(state.groups.map(g => [g.name, 0]));
   let open = 0, uninhabited = 0;
   for (const b of buildings) {
     if (!isInhabited(b.id)) { uninhabited++; continue; }
@@ -139,7 +140,7 @@ function renderTargets() {
   }
   const fmt = (n) => n.toLocaleString("de-DE");
   const rows = [
-    ...GROUPS.map((g, i) => ({ id: g.id, label: g.id, color: g.color, count: perGroup[g.id], key: String(i + 1) })),
+    ...state.groups.map((g, i) => ({ id: g.name, label: g.name, color: groupColor(g.name), count: perGroup[g.name], key: i < 9 ? String(i + 1) : "" })),
     { id: NONE, label: "Keine Gruppe", count: open, key: "0", cls: "none", title: "Bewohnte Gebäude, die noch niemandem gehören" },
     { id: UNINHABITED, label: "Nicht bewohnt", count: uninhabited, key: "N", cls: "uninhabited sep" },
     { id: INHABITED, label: "Bewohnt", count: buildings.length - uninhabited, key: "B", cls: "inhabited" },
@@ -155,7 +156,44 @@ function renderTargets() {
     b.addEventListener("click", () => setTarget(r.id));
     return b;
   }));
+  const select = document.getElementById("detail-group");
+  select.replaceChildren(new Option("Keine Gruppe", ""), ...state.groups.map(g => new Option(g.name, g.name)));
+  if (selected) select.value = facts(selected).group_id ?? "";
   renderAccess();
+}
+
+// ─── The list of groups ──────────────────────────────────────────────────────
+function addGroup(raw) {
+  const name = raw.trim().replace(/\s+/g, " ");
+  if (!name) return false;
+  if (name.length > 40 || name.includes("|") || name.startsWith("·")) {
+    showToast("Höchstens 40 Zeichen, ohne | und ohne · am Anfang");
+    return false;
+  }
+  if (state.groups.some(g => g.name.toLowerCase() === name.toLowerCase())) {
+    showToast(`„${name}“ gibt es schon`);
+    return false;
+  }
+  // The lowest free slot: a new group takes the place and colour a deleted one left.
+  const taken = new Set(state.groups.map(g => g.slot));
+  let slot = 0;
+  while (taken.has(slot)) slot++;
+  act({ op: "group", name, slot });
+  setTarget(name);
+  return true;
+}
+
+function removeGroup(name) {
+  const ids = buildings.filter(b => facts(b.id).group_id === name).map(b => b.id);
+  const access = [...state.access].map(k => k.split("|")).filter(pair => pair.includes(name));
+  target = NONE;
+  act(
+    ...(ids.length ? [{ op: "assign", ids, group_id: null }] : []),
+    ...access.map(([group_id, granted_group_id]) => ({ op: "access", group_id, granted_group_id, value: false })),
+    { op: "group", name, slot: null },
+  );
+  const freed = ids.length ? `, ${ids.length.toLocaleString("de-DE")} Gebäude sind wieder frei` : "";
+  showToast(`„${name}“ gelöscht${freed}. Strg+Z holt sie zurück.`);
 }
 
 function setTarget(t) {
@@ -172,14 +210,14 @@ function renderAccess() {
   if (section.hidden) return;
   document.getElementById("access-group").textContent = target;
   document.getElementById("access-row").replaceChildren(
-    ...GROUPS.filter(g => g.id !== target).map(g => {
-      const on = state.access.has(`${target}|${g.id}`);
+    ...state.groups.filter(g => g.name !== target).map(g => {
+      const on = state.access.has(`${target}|${g.name}`);
       const b = document.createElement("button");
       b.className = "access-chip" + (on ? " active" : "");
-      b.style.setProperty("--swatch", g.color);
-      b.textContent = g.id;
+      b.style.setProperty("--swatch", groupColor(g.name));
+      b.textContent = g.name;
       b.setAttribute("aria-pressed", on);
-      b.addEventListener("click", () => act({ op: "access", group_id: target, granted_group_id: g.id, value: !on }));
+      b.addEventListener("click", () => act({ op: "access", group_id: target, granted_group_id: g.name, value: !on }));
       return b;
     })
   );
@@ -336,7 +374,6 @@ function renderDetail() {
 
 function wireDetail() {
   const group = document.getElementById("detail-group");
-  group.replaceChildren(new Option("Keine Gruppe", ""), ...GROUPS.map(g => new Option(g.id, g.id)));
   group.addEventListener("change", () => act({ op: "assign", ids: [selected], group_id: group.value || null }));
   document.getElementById("detail-inhabited").addEventListener("change", (e) =>
     act({ op: "inhabited", ids: [selected], value: e.target.checked }));
@@ -355,6 +392,7 @@ function undo() {
   const ops = history.pop();
   if (!ops) { showToast("Nichts rückgängig zu machen"); return; }
   commit(...ops);
+  if (isGroup(target) && !groupColor(target)) target = NONE;   // the undone step had added this group
   restyle(ops.flatMap(op => op.ids ?? [op.building_id]).filter(Boolean));
   renderTargets();
   if (selected) renderDetail();
@@ -364,12 +402,12 @@ function undo() {
 const TOOL_KEYS = { a: "hand", e: "single", p: "brush", f: "area" };
 window.addEventListener("keydown", (e) => {
   // The brush slider keeps focus after dragging; letters mean nothing to it.
-  if (e.target.matches("textarea, select, input:not([type=range])")) return;
+  if (e.target.matches("textarea, select, input:not([type=range])") || document.querySelector("dialog[open]")) return;
   const k = e.key.toLowerCase();
   if ((e.ctrlKey || e.metaKey) && k === "z") { e.preventDefault(); undo(); return; }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (TOOL_KEYS[k]) setTool(TOOL_KEYS[k]);
-  else if (k >= "1" && k <= String(GROUPS.length)) setTarget(GROUPS[+k - 1].id);
+  else if (k >= "1" && k <= "9" && state.groups[+k - 1]) setTarget(state.groups[+k - 1].name);
   else if (k === "0") setTarget(NONE);
   else if (k === "n") setTarget(UNINHABITED);
   else if (k === "b") setTarget(INHABITED);
@@ -381,6 +419,12 @@ window.addEventListener("keydown", (e) => {
 
 document.querySelectorAll(".tool").forEach(b => b.addEventListener("click", () => setTool(b.dataset.tool)));
 document.getElementById("undo-btn").addEventListener("click", undo);
+document.getElementById("group-add").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const input = document.getElementById("group-name");
+  if (addGroup(input.value)) input.value = "";
+});
+document.getElementById("group-remove").addEventListener("click", () => removeGroup(target));
 // Leaving the tab: send what is waiting now instead of after the next keystroke.
 document.addEventListener("visibilitychange", () => { if (document.hidden) drain(); });
 
@@ -421,7 +465,9 @@ window.addEventListener("load", () => window.lucide?.createIcons());
     scale = strokeScale();
     culler.refresh();
   });
+  if (isGroup(target) && !groupColor(target)) target = NONE;   // remembered from before it was deleted
   wireDetail();
+  setupSaves();
   setBrushRadius(brushRadius);
   renderTargets();
   setTool("hand");

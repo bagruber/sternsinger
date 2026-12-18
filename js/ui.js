@@ -9,6 +9,15 @@ export function showToast(msg) {
   toastTimer = setTimeout(() => t.classList.remove("visible"), 2500);
 }
 
+/** Hand `data` to the browser as a download named sternsinger-<date>-<time>.json. */
+export function downloadJson(data) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: "application/json" }));
+  a.download = `sternsinger-${new Date().toISOString().slice(0, 16).replace(/[T:]/g, "-")}.json`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
 /**
  * Ask for a key until the server accepts it for one of `roles`.
  * Uses the gate markup (#auth-gate, #auth-form, #auth-input, #auth-error).

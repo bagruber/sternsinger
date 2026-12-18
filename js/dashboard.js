@@ -1,9 +1,9 @@
 // js/dashboard.js — read+write aggregate view across all groups.
 import { state, facts, amountKey, commit, load, useKey, roleOf, fetchExport } from "./store.js";
 import { loadBuildings, isInhabited } from "./buildings.js";
-import { GROUP_NAMES as GROUPS, DAYS, PERIODS } from "./groups.js";
+import { groupNames, DAYS, PERIODS } from "./groups.js";
 import { setupSyncChip } from "./sync-chip.js";
-import { askForKey } from "./ui.js";
+import { askForKey, downloadJson } from "./ui.js";
 
 const filter = { day: "all", group: "all", period: "all" };
 let allAnnotations = [];
@@ -51,7 +51,7 @@ function makePill(text, active, color, onClick) {
 }
 function renderFilters() {
   renderPills("filter-day", DAYS.map(d => ({ id: String(d.n), label: d.label, color: d.color })), "day");
-  renderPills("filter-group", GROUPS.map(g => ({ id: g, label: g })), "group");
+  renderPills("filter-group", groupNames().map(g => ({ id: g, label: g })), "group");
   renderPills("filter-period", PERIODS, "period");
 }
 
@@ -81,7 +81,7 @@ function renderViews() {
 // "essentials at a glance" overview that should stay stable regardless of
 // what the user pokes at in the filter pills.
 function computeProgress() {
-  const p = Object.fromEntries(GROUPS.map(g => [g, { painted: 0, assigned: 0 }]));
+  const p = Object.fromEntries(groupNames().map(g => [g, { painted: 0, assigned: 0 }]));
   for (const b of buildings) {
     const g = facts(b.id).group_id;
     if (p[g] && isInhabited(b.id)) p[g].assigned++;
@@ -94,7 +94,7 @@ function computeProgress() {
 }
 
 function computeMoneyByGroup() {
-  const m = Object.fromEntries(GROUPS.map(g => [g, 0]));
+  const m = Object.fromEntries(groupNames().map(g => [g, 0]));
   for (const [key, v] of amounts()) {
     const [g] = key.split("|");
     if (m[g] != null) m[g] += v.amount_cents || 0;
@@ -134,7 +134,7 @@ function renderMobileProgress() {
   if (!el) return;
   const prog = computeProgress();
   el.innerHTML = "";
-  GROUPS.forEach(g => {
+  groupNames().forEach(g => {
     const { painted, assigned } = prog[g];
     const pct = assigned ? Math.round(100 * painted / assigned) : 0;
     const item = document.createElement("div");
@@ -157,7 +157,7 @@ function renderMobileMoney() {
   const money = computeMoneyByGroup();
   const max = Math.max(1, ...Object.values(money));
   el.innerHTML = "";
-  GROUPS.forEach(g => {
+  groupNames().forEach(g => {
     const cents = money[g];
     const pct = Math.round(100 * cents / max);
     const item = document.createElement("div");
@@ -187,7 +187,7 @@ function renderSummary(rows) {
 }
 
 function renderStats(rows) {
-  fillTable("stats-by-group", GROUPS.map(g => [g, rows.filter(r => r.group_id === g).length]));
+  fillTable("stats-by-group", groupNames().map(g => [g, rows.filter(r => r.group_id === g).length]));
   fillTable("stats-by-day", DAYS.map(d => [d.label, rows.filter(r => r.day === d.n).length, d.color]));
   fillTable("stats-by-period", PERIODS.map(p => [p.label, rows.filter(r => r.period === p.id).length]));
 }
@@ -292,7 +292,7 @@ function renderAmountsTable() {
 
   // Body
   let body = "<tbody>";
-  GROUPS.forEach(group => {
+  groupNames().forEach(group => {
     body += `<tr><th>${escapeHtml(group)}</th>`;
     let groupTotal = 0;
     DAYS.forEach(d => {
@@ -324,7 +324,7 @@ function renderAmountsTable() {
   let grand = 0;
   DAYS.forEach(d => {
     PERIODS.forEach(p => {
-      const sum = GROUPS.reduce((s, g) => s + (amounts().get(amountKey(g, d.n, p.id))?.amount_cents || 0), 0);
+      const sum = groupNames().reduce((s, g) => s + (amounts().get(amountKey(g, d.n, p.id))?.amount_cents || 0), 0);
       grand += sum;
       foot += `<td class="col-total">${formatEuro(sum)}</td>`;
     });
@@ -481,11 +481,7 @@ async function downloadBackup() {
     alert("Sicherung fehlgeschlagen: " + e.message);
     return;
   }
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: "application/json" }));
-  a.download = `sternsinger-${new Date().toISOString().slice(0, 16).replace(/[T:]/g, "-")}.json`;
-  a.click();
-  URL.revokeObjectURL(a.href);
+  downloadJson(data);
 }
 
 function relativeTime(ms) {

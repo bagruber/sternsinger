@@ -26,6 +26,7 @@ const RANK = ['group' => 1, 'dashboard' => 2, 'admin' => 3];
 const NEEDS = [
     'mark' => 'group', 'unmark' => 'group', 'note' => 'group', 'amount' => 'group',
     'assign' => 'admin', 'priority' => 'admin', 'inhabited' => 'admin', 'access' => 'admin',
+    'group' => 'admin',
 ];
 
 function send(array $data, int $status = 200): never
@@ -91,6 +92,7 @@ function db(): PDO
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
     ]);
     $db->exec('PRAGMA busy_timeout = 5000');
+    $hadGroups = $db->query("SELECT 1 FROM sqlite_master WHERE name = 'groups'")->fetchColumn();
     $db->exec(<<<'SQL'
         CREATE TABLE IF NOT EXISTS buildings (
             building_id TEXT PRIMARY KEY,
@@ -125,12 +127,36 @@ function db(): PDO
             PRIMARY KEY (group_id, day, period)
         ) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS log (
-            nr   INTEGER PRIMARY KEY AUTOINCREMENT,
-            at   TEXT NOT NULL,
-            role TEXT NOT NULL,
-            op   TEXT NOT NULL
+            nr        INTEGER PRIMARY KEY AUTOINCREMENT,
+            at        TEXT NOT NULL,                 -- arrival here
+            client_at TEXT,                          -- the device's clock when it happened
+            role      TEXT NOT NULL,
+            op        TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS saves (
+            id       INTEGER PRIMARY KEY AUTOINCREMENT,
+            saved_at TEXT NOT NULL,
+            used_at  TEXT NOT NULL,                  -- saved or last loaded
+            name     TEXT,
+            data     TEXT NOT NULL                   -- JSON, see division()
+        );
+        CREATE TABLE IF NOT EXISTS groups (
+            name TEXT PRIMARY KEY,
+            slot INTEGER NOT NULL                    -- place in the list; the client picks the colour by it
+        ) WITHOUT ROWID;
         SQL);
+    // Databases from before 18.12.2026 have a log without the device's time.
+    if (!$db->query("SELECT 1 FROM pragma_table_info('log') WHERE name = 'client_at'")->fetchColumn()) {
+        $db->exec('ALTER TABLE log ADD COLUMN client_at TEXT');
+    }
+    if (!$hadGroups) {
+        // A new database starts with the groups of 2026; the admin page changes the list.
+        $db->exec(<<<'SQL'
+            INSERT OR IGNORE INTO groups (name, slot) VALUES
+              ('Stadt', 0), ('Feldkirchner Au', 1), ('Neustadt I', 2), ('Neustadt II', 3),
+              ('Bonau', 4), ('Westerberg', 5), ('Oberes Gereuth', 6), ('Unteres Gereuth', 7)
+            SQL);
+    }
     return $db;
 }
 
@@ -138,21 +164,30 @@ function db(): PDO
  * Before the first write of a day, copy the database aside. That file is the
  * state at the end of the day before: the point to go back to if a day goes
  * wrong. VACUUM INTO writes a consistent copy even while others read.
+ * With a label the copy is made now, whatever the day: before a reset or a load.
+ * @return string the file; the caller checks it exists where that matters
  */
-function snapshot(): void
+function snapshot(string $label = ''): string
 {
     $dir = config()['data_dir'] . '/backup';
-    $today = "$dir/" . date('Y-m-d') . '.sqlite';
-    if (is_file($today)) return;
+    $file = "$dir/" . date('Y-m-d') . ($label === '' ? '' : date('-His-') . $label) . '.sqlite';
+    if (is_file($file)) return $file;
     if (!is_dir($dir)) mkdir($dir, 0700, true);
     try {
-        db()->exec('VACUUM INTO ' . db()->quote($today));
+        db()->exec('VACUUM INTO ' . db()->quote($file));
     } catch (PDOException) {
-        return;   // a parallel request got there first
+        return $file;   // a parallel request got there first
     }
     $old = glob("$dir/*.sqlite");
     sort($old);
-    foreach (array_slice($old, 0, -KEEP_SNAPSHOTS) as $file) unlink($file);
+    foreach (array_slice($old, 0, -KEEP_SNAPSHOTS) as $old_file) unlink($old_file);
+    return $file;
+}
+
+/** UTC with milliseconds; the later analysis sorts and subtracts these. */
+function now(): string
+{
+    return (new DateTimeImmutable('now', new DateTimeZone('UTC')))->format('Y-m-d\TH:i:s.v\Z');
 }
 
 // ──────────────────────────── validation ────────────────────────────
@@ -273,6 +308,20 @@ function apply(array $op, string $now): void
                    amount_cents = excluded.amount_cents, notes = excluded.notes, updated_at = excluded.updated_at'
             )->execute([text($op, 'group_id'), day($op), period($op, true), $cents, optionalText($op, 'notes', 2000), $now]);
             break;
+        case 'group':
+            // slot null takes the group off the list. Its buildings, marks and amounts stay
+            // as they are; the admin page frees the buildings in the same batch.
+            $name = text($op, 'name', 40);
+            if ($name !== trim($name) || preg_match('/^·|\|/u', $name)) throw new Invalid('name invalid');
+            $slot = $op['slot'] ?? null;
+            if ($slot === null) {
+                db()->prepare('DELETE FROM groups WHERE name = ?')->execute([$name]);
+                break;
+            }
+            if (!is_int($slot) || $slot < 0 || $slot > 99) throw new Invalid('slot invalid');
+            db()->prepare('INSERT INTO groups (name, slot) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET slot = excluded.slot')
+                ->execute([$name, $slot]);
+            break;
     }
 }
 
@@ -282,19 +331,24 @@ function applyBatch(array $ops, string $role): void
     snapshot();
     $db = db();
     $db->exec('BEGIN IMMEDIATE');
-    $now = gmdate('Y-m-d\TH:i:s\Z');
-    $log = $db->prepare('INSERT INTO log (at, role, op) VALUES (?, ?, ?)');
+    $now = now();
+    $log = $db->prepare('INSERT INTO log (at, client_at, role, op) VALUES (?, ?, ?, ?)');
     foreach ($ops as $index => $op) {
         try {
             if (!is_array($op) || !isset(NEEDS[$op['op'] ?? ''])) throw new Invalid('op unknown');
             if (RANK[$role] < RANK[NEEDS[$op['op']]]) throw new Invalid('not allowed for this key', 403);
+            // When it happened on the device: an op queued in a dead spot arrives later.
+            $at = $op['at'] ?? null;
+            if ($at !== null && (!is_string($at) || !preg_match('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/', $at))) {
+                throw new Invalid('at invalid');
+            }
             apply($op, $now);
         } catch (Invalid $e) {
             $db->exec('ROLLBACK');
             fail($e->status, $e->getMessage(), ['index' => $index]);
         }
-        unset($op['cid']);   // the client's queue id means nothing here
-        $log->execute([$now, $role, json_encode($op, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)]);
+        unset($op['cid'], $op['at']);   // the queue id means nothing here, the time has its own column
+        $log->execute([$now, $at, $role, json_encode($op, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)]);
     }
     // Rows that say nothing any more would only pad every state download.
     $db->exec('DELETE FROM buildings WHERE group_id IS NULL AND is_priority = 0 AND inhabited IS NULL AND note IS NULL');
@@ -312,11 +366,111 @@ function state(): array
     $annotations = $db->query('SELECT building_id, group_id, day, period, color, is_attention FROM annotations')->fetchAll();
     foreach ($annotations as &$a) $a['is_attention'] = (bool) $a['is_attention'];
     return [
+        'groups' => array_map(fn($g) => ['name' => $g['name'], 'slot' => (int) $g['slot']], $db->query('SELECT name, slot FROM groups ORDER BY slot, name')->fetchAll()),
         'buildings' => $buildings,
         'annotations' => $annotations,
         'access' => $db->query('SELECT group_id, granted_group_id FROM group_access')->fetchAll(),
         'amounts' => $db->query('SELECT group_id, day, period, amount_cents, notes FROM group_amounts')->fetchAll(),
     ];
+}
+
+// ──────────────────────────── saves and reset ────────────────────────────
+// A save holds what the admin decides: groups, territories, inhabited, star,
+// notes, access. Marks and amounts are what the groups enter during the action;
+// they are in no save, so loading one can never overwrite a visit.
+
+function division(): array
+{
+    $s = state();
+    return ['groups' => $s['groups'], 'buildings' => $s['buildings'], 'access' => $s['access']];
+}
+
+function logLine(string $role, array $what): void
+{
+    db()->prepare('INSERT INTO log (at, role, op) VALUES (?, ?, ?)')
+        ->execute([now(), $role, json_encode($what, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)]);
+}
+
+function saves(): array
+{
+    $notes = [];
+    foreach (state()['buildings'] as $b) if ($b['note'] !== null) $notes[$b['building_id']] = $b['note'];
+    $list = [];
+    foreach (db()->query('SELECT id, saved_at, used_at, name, data FROM saves ORDER BY saved_at DESC') as $row) {
+        $data = json_decode($row['data'], true);
+        $saved = array_column($data['buildings'], 'note', 'building_id');
+        // Notes written or changed since: loading this save would put the old text back.
+        $lost = 0;
+        foreach ($notes as $id => $note) if (($saved[$id] ?? null) !== $note) $lost++;
+        $list[] = [
+            'id' => (int) $row['id'], 'saved_at' => $row['saved_at'], 'used_at' => $row['used_at'], 'name' => $row['name'],
+            'groups' => count($data['groups']),
+            'assigned' => count(array_filter($data['buildings'], fn($b) => $b['group_id'] !== null)),
+            'notes_lost' => $lost,
+        ];
+    }
+    return $list;
+}
+
+function save(?string $name, string $role): void
+{
+    $now = now();
+    db()->prepare('INSERT INTO saves (saved_at, used_at, name, data) VALUES (?, ?, ?, ?)')
+        ->execute([$now, $now, $name, json_encode(division(), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)]);
+    logLine($role, ['op' => 'save', 'save' => (int) db()->lastInsertId(), 'name' => $name]);
+}
+
+function loadSave(int $id, string $role): void
+{
+    $db = db();
+    $find = $db->prepare('SELECT name, data FROM saves WHERE id = ?');
+    $find->execute([$id]);
+    $row = $find->fetchAll()[0] ?? null;   // fetchAll: an open cursor would block VACUUM INTO
+    if (!$row) fail(404, 'save not found');
+    if (!is_file(snapshot('vor-laden'))) fail(500, 'backup failed, nothing changed');
+    $data = json_decode($row['data'], true);
+    $now = now();
+    $db->exec('BEGIN IMMEDIATE');
+    $db->exec('DELETE FROM groups');
+    $db->exec('DELETE FROM buildings');
+    $db->exec('DELETE FROM group_access');
+    $group = $db->prepare('INSERT INTO groups (name, slot) VALUES (?, ?)');
+    foreach ($data['groups'] as $g) $group->execute([$g['name'], $g['slot']]);
+    $building = $db->prepare('INSERT INTO buildings (building_id, group_id, is_priority, inhabited, note, updated_at) VALUES (?, ?, ?, ?, ?, ?)');
+    foreach ($data['buildings'] as $b) {
+        $building->execute([$b['building_id'], $b['group_id'], (int) $b['is_priority'], $b['inhabited'] === null ? null : (int) $b['inhabited'], $b['note'], $now]);
+    }
+    $access = $db->prepare('INSERT INTO group_access (group_id, granted_group_id) VALUES (?, ?)');
+    foreach ($data['access'] as $a) $access->execute([$a['group_id'], $a['granted_group_id']]);
+    $db->prepare('UPDATE saves SET used_at = ? WHERE id = ?')->execute([$now, $id]);
+    logLine($role, ['op' => 'load', 'save' => $id, 'name' => $row['name']]);
+    $db->exec('COMMIT');
+}
+
+/** 'marks': what the groups entered. 'all': the division too. The list of groups stays. */
+function resetData(string $scope, string $role): void
+{
+    if ($scope !== 'marks' && $scope !== 'all') fail(400, 'scope invalid');
+    if (!is_file(snapshot('vor-reset'))) fail(500, 'backup failed, nothing changed');
+    $db = db();
+    $db->exec('BEGIN IMMEDIATE');
+    $db->exec('DELETE FROM annotations');
+    $db->exec('DELETE FROM group_amounts');
+    if ($scope === 'all') {
+        $db->exec('DELETE FROM buildings');
+        $db->exec('DELETE FROM group_access');
+    }
+    logLine($role, ['op' => 'reset', 'scope' => $scope]);
+    $db->exec('COMMIT');
+}
+
+function body(): array
+{
+    $raw = file_get_contents('php://input', false, null, 0, MAX_BODY + 1);
+    if (strlen($raw) > MAX_BODY) fail(413, 'body too large');
+    $body = json_decode($raw, true);
+    if (!is_array($body)) fail(400, 'body must be JSON');
+    return $body;
 }
 
 // ──────────────────────────── routes ────────────────────────────
@@ -333,10 +487,8 @@ if ($do === 'state' && $method === 'GET') {
 }
 
 if ($do === 'ops' && $method === 'POST') {
-    $raw = file_get_contents('php://input', false, null, 0, MAX_BODY + 1);
-    if (strlen($raw) > MAX_BODY) fail(413, 'body too large');
-    $body = json_decode($raw, true);
-    if (!is_array($body) || !is_array($body['ops'] ?? null)) fail(400, 'body must be {ops: [...]}');
+    $body = body();
+    if (!is_array($body['ops'] ?? null)) fail(400, 'body must be {ops: [...]}');
     applyBatch($body['ops'], $role);
     send(['ok' => true]);
 }
@@ -344,7 +496,23 @@ if ($do === 'ops' && $method === 'POST') {
 if ($do === 'export' && $method === 'GET') {
     if (RANK[$role] < RANK['dashboard']) fail(403, 'not allowed for this key');
     ob_start('ob_gzhandler');
-    send(state() + ['log' => db()->query('SELECT nr, at, role, op FROM log ORDER BY nr')->fetchAll()]);
+    send(state() + ['log' => db()->query('SELECT nr, at, client_at, role, op FROM log ORDER BY nr')->fetchAll()]);
+}
+
+if (in_array($do, ['saves', 'save', 'load', 'unsave', 'reset'], true)) {
+    if ($role !== 'admin') fail(403, 'not allowed for this key');
+    if ($do === 'saves' && $method === 'GET') send(['saves' => saves()]);
+    if ($method !== 'POST') fail(404, 'unknown call');
+    $body = body();
+    try {
+        if ($do === 'save') save(optionalText($body, 'name', 60), $role);
+        if ($do === 'load') loadSave((int) ($body['id'] ?? 0), $role);
+        if ($do === 'unsave') db()->prepare('DELETE FROM saves WHERE id = ?')->execute([(int) ($body['id'] ?? 0)]);
+        if ($do === 'reset') resetData((string) ($body['scope'] ?? ''), $role);
+    } catch (Invalid $e) {
+        fail($e->status, $e->getMessage());
+    }
+    send(['saves' => saves()]);
 }
 
 fail(404, 'unknown call');

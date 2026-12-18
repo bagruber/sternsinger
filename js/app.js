@@ -1,5 +1,5 @@
 // js/app.js — the map a group carries through its streets.
-import { GROUP_NAMES as GROUPS, DAYS } from "./groups.js";
+import { groupNames, DAYS } from "./groups.js";
 import { state, facts, annKey, amountKey, commit, load, useKey, roleOf } from "./store.js";
 import { loadBuildings, isInhabited } from "./buildings.js";
 import { setupBrush } from "./brush.js";
@@ -51,7 +51,7 @@ function requiredPasswordFor(name) {
 
 function setupGroup() {
   const stored = localStorage.getItem("groupId");
-  if (stored && GROUPS.includes(stored)) {
+  if (stored && groupNames().includes(stored)) {
     setGroup(stored);
   } else {
     showGroupModal();
@@ -63,7 +63,7 @@ function showGroupModal() {
 function renderGroupList() {
   const c = document.getElementById("group-list");
   c.innerHTML = "";
-  GROUPS.forEach(name => {
+  groupNames().forEach(name => {
     const b = document.createElement("button");
     b.className = "group-option";
     b.textContent = name;
@@ -439,7 +439,6 @@ map.on("zoom", () => {
 // ─── Boot ────────────────────────────────────────────────────────────────────
 window.addEventListener("load", () => window.lucide?.createIcons());
 renderDayPicker();
-renderGroupList();
 
 // The link the groups get ends in #k=<key>. Keep the key, drop it from the
 // address bar so a screenshot or a shared tab doesn't carry it along.
@@ -494,6 +493,7 @@ function keyFromLink() {
     padFactor: 0.3,
     maxLayers: 1000,
   });
+  renderGroupList();   // the groups come with the state
   setupGroup();
   applyMapDragPolicy();
 })();

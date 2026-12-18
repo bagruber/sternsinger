@@ -132,6 +132,30 @@ kbd {
 .target.sep { margin-top: 8px; }
 .target kbd { padding: 1px 0; }
 
+#group-add { display: flex; gap: 6px; margin-top: 10px; }
+#group-add input, #save-form input {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  font: inherit;
+  padding: 6px 10px;
+}
+#group-add input:focus, #save-form input:focus { outline: none; border-color: var(--accent); }
+#group-add button, #group-remove, #saves-dialog button {
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  font: inherit;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+#group-add button:hover, #group-remove:hover, #saves-dialog button:hover { border-color: var(--muted); }
+#group-remove { margin-top: 12px; color: var(--muted); font-size: 13px; }
+
 /* With "Ansehen" nothing gets painted, so the choice of paint steps back. */
 #target-section.idle #target-list { opacity: 0.55; }
 
@@ -182,8 +206,9 @@ kbd {
   border-top: 1px solid var(--border);
   background: var(--surface);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 8px 12px;
 }
 /* #undo-btn comes from style.css as a column for the phone bar. */
 body.admin #undo-btn {
@@ -193,16 +218,70 @@ body.admin #undo-btn {
   font: inherit;
   color: var(--text);
 }
+body.admin #saves-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+body.admin #saves-btn svg { width: 16px; height: 16px; }
 body.admin #sync-chip {
-  flex: 1;
+  flex: 1 0 100%;
   border: none;
   padding: 0;
   background: none;
   white-space: normal;
-  text-align: right;
   line-height: 1.3;
   cursor: default;
 }
+
+/* ── Saves, load, reset ── */
+#saves-dialog {
+  margin: auto;   /* the page-wide reset takes the dialog's own centring away */
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+  padding: 20px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  font-size: 14px;
+}
+#saves-dialog::backdrop { background: rgba(8, 10, 16, 0.6); }
+#saves-dialog h2 { margin: 0; font-size: 16px; }
+#saves-dialog h3 { margin: 22px 0 8px; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+#saves-dialog .lead { margin: 8px 0 14px; color: var(--muted); font-size: 13px; line-height: 1.45; }
+#saves-dialog #saves-close { border: none; padding: 4px; color: var(--muted); }
+#saves-dialog .step-confirm, #saves-dialog .step-busy { display: none; }
+#saves-dialog[data-step="confirm"] .step-list, #saves-dialog[data-step="busy"] .step-list { display: none; }
+#saves-dialog[data-step="confirm"] .step-confirm { display: block; }
+#saves-dialog[data-step="busy"] .step-busy { display: block; color: var(--muted); }
+#save-form { display: flex; gap: 6px; }
+#saves-list { list-style: none; margin: 14px 0 0; padding: 0; }
+#saves-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+.save-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.save-text strong { font-weight: 600; font-variant-numeric: tabular-nums; }
+.save-name:empty { display: none; }
+.save-meta { font-size: 12px; color: var(--muted); }
+#saves-status { min-height: 1.3em; margin: 10px 0 0; font-size: 13px; }
+.reset-row, .confirm-row { display: flex; flex-wrap: wrap; gap: 8px; }
+#confirm-text { margin: 0; line-height: 1.5; }
+#saves-dialog button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+#saves-dialog button.danger, #saves-dialog .reset-row button, #saves-list .drop { color: #ff8a7d; }
+#saves-dialog button.danger { border-color: #c0483c; }
 
 /* ── Map ── */
 body.admin[data-tool="brush"] #map { cursor: none; }
