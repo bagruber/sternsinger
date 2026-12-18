@@ -417,7 +417,7 @@ body.edit-mode #map { cursor: crosshair; }
 }
 #top-hud > * { pointer-events: auto; }
 
-#amount-btn, #dashboard-link, #admin-link {
+#amount-btn, #dashboard-link {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -431,8 +431,8 @@ body.edit-mode #map { cursor: crosshair; }
   text-decoration: none;
   transition: border-color 0.15s;
 }
-#amount-btn:hover, #dashboard-link:hover, #admin-link:hover { border-color: var(--accent); }
-#amount-btn svg, #dashboard-link svg, #admin-link svg { width: 16px; height: 16px; }
+#amount-btn:hover, #dashboard-link:hover { border-color: var(--accent); }
+#amount-btn svg, #dashboard-link svg { width: 16px; height: 16px; }
 
 #group-chip {
   display: flex;

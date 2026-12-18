@@ -4,12 +4,17 @@ import { state, facts, annKey, amountKey, commit, load, useKey, roleOf } from ".
 import { loadBuildings, isInhabited } from "./buildings.js";
 import { setupBrush } from "./brush.js";
 import { createCuller } from "./map-util.js";
+import { createFog } from "./fog.js";
 import { setupSyncChip } from "./sync-chip.js";
 import { showToast, askForKey } from "./ui.js";
 
 const MIN_ZOOM = 16;
 const BRUSH_RADIUS_PX = 40;
 const NEUTRAL_FILL = "#9aa3b5"; // marked with "!" but not painted
+// A garage or shed counts as part of a house this near (centre to centre).
+const ANNEX_OF_HOUSE_M = 45;
+// One that the admin left unassigned still reads as mine when it stands this close to my house.
+const ANNEX_UNASSIGNED_M = 25;
 
 // ─── State ───────────────────────────────────────────────────────────────────
 let mode = "idle";          // idle | brush | erase | detail
@@ -17,13 +22,19 @@ let currentDay = 1;
 let currentPeriod = localStorage.getItem("currentPeriod") || "morning";
 let groupId = "";
 let allowedGroups = new Set();  // groups whose territory I can paint
-let foreignColor = new Map();   // building_id → colour another group painted it (display only)
+// Garages, sheds and the like in my territory: building id → the house they
+// belong to (null = none near enough). They are never rung at, but they must
+// not look like somebody else's or like a house I forgot.
+let houseOf = new Map();
+let annexesOf = new Map();      // house id → its garages and sheds
+let ownRings = [];              // outlines the fog keeps clear
 let territories = false;        // has the admin assigned anything yet?
 const undoStack = [];           // one entry per action: the ops that undo it
 /** @type {import("./buildings.js").Building[]} */
 let buildings = [];
 const layersById = new Map();
 let culler;
+let fog;
 
 const own = (id) => state.annotations.get(annKey(id, groupId));
 
@@ -118,17 +129,46 @@ function deriveFromState() {
     const [group, granted] = pair.split("|");
     if (group === groupId) allowedGroups.add(granted);
   }
-  foreignColor = new Map();
-  for (const a of state.annotations.values()) {
-    if (a.group_id !== groupId && a.color) foreignColor.set(a.building_id, a.color);
-  }
   territories = [...state.buildings.values()].some(f => f.group_id);
+  findAnnexes();
   if (culler) {
     culler.refresh();
     for (const [id, layer] of layersById) bindBadge(id, layer);
   }
+  fog?.refresh();
   updateProgress();
 }
+
+function findAnnexes() {
+  houseOf = new Map();
+  annexesOf = new Map();
+  ownRings = [];
+  if (!territories) return;
+  const houses = buildings.filter(b => isInhabited(b.id) && isAllowed(b.id));
+  const metresPerLng = 111320 * Math.cos(48.47 * Math.PI / 180);
+  for (const b of buildings) {
+    if (isInhabited(b.id)) continue;
+    const g = facts(b.id).group_id;
+    if (g && !allowedGroups.has(g)) continue;       // another group's
+    let house = null, metres = Infinity;
+    for (const h of houses) {
+      const d = Math.hypot((h.center[0] - b.center[0]) * 111320, (h.center[1] - b.center[1]) * metresPerLng);
+      if (d < metres) { metres = d; house = h; }
+    }
+    if (!g && metres > ANNEX_UNASSIGNED_M) continue;
+    const parent = metres <= ANNEX_OF_HOUSE_M ? house.id : null;
+    houseOf.set(b.id, parent);
+    if (parent) annexesOf.set(parent, [...(annexesOf.get(parent) ?? []), b.id]);
+  }
+  ownRings = buildings
+    .filter(b => houseOf.has(b.id) || (isInhabited(b.id) && isAllowed(b.id)))
+    .map(b => b.feature.geometry.coordinates[0].map(([lng, lat]) => [lat, lng]));
+}
+
+/** Two hex colours mixed, t = share of the second. */
+const mix = (a, b, t) => "#" + [1, 3, 5].map(i =>
+  Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - t) + parseInt(b.slice(i, i + 2), 16) * t).toString(16).padStart(2, "0")
+).join("");
 
 function isAllowed(buildingId) {
   // Before any territories are configured, fall back to allowing everything
@@ -151,11 +191,14 @@ function buildingStyle(id) {
   } else if (allowed && isInhabited(id)) {
     // My territory, unpainted — highlighted "available".
     base = { color: "#555", weight: 1.5, fillColor: "#eef2fb", fillOpacity: 0.6 };
-  } else if (foreignColor.has(id)) {
-    // Foreign group's paint — dimmed colour hint.
-    base = { color: "#3a3d4a", weight: 0.5, fillColor: foreignColor.get(id), fillOpacity: 0.18 };
+  } else if (houseOf.has(id)) {
+    // A garage or shed of mine: follows its house, greyer and with a thinner line.
+    const done = own(houseOf.get(id))?.color;
+    base = done
+      ? { color: "#777", weight: 1, fillColor: mix(done, NEUTRAL_FILL, 0.55), fillOpacity: 0.75 }
+      : { color: "#777", weight: 1, fillColor: "#d5d9e2", fillOpacity: 0.6 };
   } else {
-    // Other territory, unassigned, or nobody lives here — silhouette.
+    // Other territory or unassigned — silhouette; the fog lies over it.
     base = { color: "#3a3d4a", weight: 0.4, fillColor: "#5a5f70", fillOpacity: 0.14 };
   }
 
@@ -187,6 +230,7 @@ function redraw(id) {
   if (!layer) return;
   layer.setStyle(buildingStyle(id));
   bindBadge(id, layer);
+  for (const annex of annexesOf.get(id) ?? []) layersById.get(annex)?.setStyle(buildingStyle(annex));
 }
 
 /** Apply a change, remember how to undo it, show it. */
@@ -493,6 +537,7 @@ function keyFromLink() {
     padFactor: 0.3,
     maxLayers: 1000,
   });
+  fog = createFog(map, () => ownRings);
   renderGroupList();   // the groups come with the state
   setupGroup();
   applyMapDragPolicy();
