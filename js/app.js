@@ -7,6 +7,7 @@ import { createCuller } from "./map-util.js";
 import { setupSyncChip } from "./sync-chip.js";
 import { showToast, askForKey } from "./ui.js";
 import { drawSharepic, pictureFile, sharePicture } from "./sharepic.js";
+import { showOverview } from "./overview.js";
 
 const MIN_ZOOM = 16;
 const BRUSH_RADIUS_PX = 40;
@@ -469,6 +470,19 @@ async function openShareDialog() {
 }
 
 document.getElementById("amount-btn").addEventListener("click", openAmountDialog);
+document.getElementById("overview-btn").addEventListener("click", async () => {
+  // The other groups' numbers are as old as the last load: fetch first.
+  // Without a connection load() answers with the last state this phone saw.
+  let source;
+  try {
+    source = await load();
+  } catch {
+    showToast("Der Stand konnte nicht geholt werden");
+    return;
+  }
+  deriveFromState();
+  showOverview({ groupId, buildings, source });
+});
 
 // ─── Progress ────────────────────────────────────────────────────────────────
 // Houses in the territories I may paint, and how many of them I have painted.

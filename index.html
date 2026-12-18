@@ -53,9 +53,9 @@
   <button id="amount-btn" title="Schicht-Betrag eintragen">
     <i data-lucide="euro"></i>
   </button>
-  <a id="dashboard-link" href="dashboard.html" title="Dashboard">
+  <button id="overview-btn" title="Übersicht">
     <i data-lucide="bar-chart-3"></i>
-  </a>
+  </button>
 </div>
 
 <!-- ── ZOOM WARNING ───────────────────────────────────────────── -->
@@ -178,6 +178,18 @@
       <button class="btn-primary" id="share-send">Teilen</button>
     </div>
   </div>
+</div>
+
+<!-- ── OVERVIEW (read only) ───────────────────────────────────── -->
+<div id="overview" class="hidden" role="dialog" aria-labelledby="overview-title">
+  <header>
+    <div>
+      <h2 id="overview-title">Übersicht</h2>
+      <p id="overview-stand"></p>
+    </div>
+    <button id="overview-close" aria-label="Schließen"><i data-lucide="x"></i></button>
+  </header>
+  <div id="overview-body"></div>
 </div>
 
 <!-- ── TOAST ──────────────────────────────────────────────────── -->
