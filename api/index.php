@@ -26,7 +26,7 @@ const RANK = ['group' => 1, 'dashboard' => 2, 'admin' => 3];
 const NEEDS = [
     'mark' => 'group', 'unmark' => 'group', 'note' => 'group', 'amount' => 'group',
     'assign' => 'admin', 'priority' => 'admin', 'inhabited' => 'admin', 'access' => 'admin',
-    'group' => 'admin',
+    'group' => 'admin', 'border' => 'admin', 'line' => 'admin',
 ];
 
 function send(array $data, int $status = 200): never
@@ -140,6 +140,13 @@ function db(): PDO
             name     TEXT,
             data     TEXT NOT NULL                   -- JSON, see division()
         );
+        CREATE TABLE IF NOT EXISTS borders (
+            piece TEXT PRIMARY KEY                   -- a piece of street from data/streets.json, marked as border
+        ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS border_lines (
+            id  TEXT PRIMARY KEY,                    -- a border drawn freely, where no street separates
+            pts TEXT NOT NULL                        -- JSON [[lat, lng], ...]
+        ) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS groups (
             name  TEXT PRIMARY KEY,                  -- the key in every other table; never changes
             slot  INTEGER NOT NULL,                  -- place in the list; the client picks the colour by it
@@ -329,6 +336,35 @@ function apply(array $op, string $now): void
                            ON CONFLICT (name) DO UPDATE SET slot = excluded.slot, label = excluded.label')
                 ->execute([$name, $slot, $label === $name ? null : $label]);
             break;
+        case 'border':
+            $pieces = $op['ids'] ?? null;
+            if (!is_array($pieces) || !array_is_list($pieces) || count($pieces) > MAX_IDS) throw new Invalid('ids invalid');
+            $stmt = db()->prepare(flag($op, 'value')
+                ? 'INSERT OR IGNORE INTO borders (piece) VALUES (?)'
+                : 'DELETE FROM borders WHERE piece = ?');
+            foreach ($pieces as $piece) {
+                if (!is_string($piece) || !preg_match('/^\d{1,15}\.\d{1,4}$/', $piece)) throw new Invalid('piece id invalid');
+                $stmt->execute([$piece]);
+            }
+            break;
+        case 'line':
+            $id = $op['id'] ?? null;
+            if (!is_string($id) || !preg_match('/^[a-z0-9]{6,36}$/', $id)) throw new Invalid('line id invalid');
+            $pts = $op['pts'] ?? null;
+            if ($pts === null) {
+                db()->prepare('DELETE FROM border_lines WHERE id = ?')->execute([$id]);
+                break;
+            }
+            if (!is_array($pts) || !array_is_list($pts) || count($pts) < 2 || count($pts) > 200) throw new Invalid('pts invalid');
+            foreach ($pts as $p) {
+                $ok = is_array($p) && array_is_list($p) && count($p) === 2
+                    && (is_int($p[0]) || is_float($p[0])) && (is_int($p[1]) || is_float($p[1]))
+                    && abs($p[0]) <= 90 && abs($p[1]) <= 180;
+                if (!$ok) throw new Invalid('pts invalid');
+            }
+            db()->prepare('INSERT INTO border_lines (id, pts) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET pts = excluded.pts')
+                ->execute([$id, json_encode($pts)]);
+            break;
     }
 }
 
@@ -381,18 +417,23 @@ function state(): array
         'annotations' => $annotations,
         'access' => $db->query('SELECT group_id, granted_group_id FROM group_access')->fetchAll(),
         'amounts' => $db->query('SELECT group_id, day, period, amount_cents, notes FROM group_amounts')->fetchAll(),
+        'borders' => $db->query('SELECT piece FROM borders')->fetchAll(PDO::FETCH_COLUMN),
+        'lines' => array_map(
+            fn($l) => ['id' => $l['id'], 'pts' => json_decode($l['pts'], true)],
+            $db->query('SELECT id, pts FROM border_lines')->fetchAll()
+        ),
     ];
 }
 
 // ──────────────────────────── saves and reset ────────────────────────────
 // A save holds what the admin decides: groups, territories, inhabited, star,
-// notes, access. Marks and amounts are what the groups enter during the action;
+// notes, access, borders. Marks and amounts are what the groups enter during the action;
 // they are in no save, so loading one can never overwrite a visit.
 
 function division(): array
 {
     $s = state();
-    return ['groups' => $s['groups'], 'buildings' => $s['buildings'], 'access' => $s['access']];
+    return ['groups' => $s['groups'], 'buildings' => $s['buildings'], 'access' => $s['access'], 'borders' => $s['borders'], 'lines' => $s['lines']];
 }
 
 function logLine(string $role, array $what): void
@@ -444,6 +485,8 @@ function loadSave(int $id, string $role): void
     $db->exec('DELETE FROM groups');
     $db->exec('DELETE FROM buildings');
     $db->exec('DELETE FROM group_access');
+    $db->exec('DELETE FROM borders');
+    $db->exec('DELETE FROM border_lines');
     $group = $db->prepare('INSERT INTO groups (name, slot, label) VALUES (?, ?, ?)');
     foreach ($data['groups'] as $g) {
         $label = $g['label'] ?? $g['name'];
@@ -455,6 +498,10 @@ function loadSave(int $id, string $role): void
     }
     $access = $db->prepare('INSERT INTO group_access (group_id, granted_group_id) VALUES (?, ?)');
     foreach ($data['access'] as $a) $access->execute([$a['group_id'], $a['granted_group_id']]);
+    $border = $db->prepare('INSERT INTO borders (piece) VALUES (?)');
+    foreach ($data['borders'] ?? [] as $piece) $border->execute([$piece]);   // ?? []: a save from before borders existed
+    $line = $db->prepare('INSERT INTO border_lines (id, pts) VALUES (?, ?)');
+    foreach ($data['lines'] ?? [] as $l) $line->execute([$l['id'], json_encode($l['pts'])]);
     $db->prepare('UPDATE saves SET used_at = ? WHERE id = ?')->execute([$now, $id]);
     logLine($role, ['op' => 'load', 'save' => $id, 'name' => $row['name']]);
     $db->exec('COMMIT');
@@ -472,6 +519,8 @@ function resetData(string $scope, string $role): void
     if ($scope === 'all') {
         $db->exec('DELETE FROM buildings');
         $db->exec('DELETE FROM group_access');
+        $db->exec('DELETE FROM borders');
+        $db->exec('DELETE FROM border_lines');
     }
     logLine($role, ['op' => 'reset', 'scope' => $scope]);
     $db->exec('COMMIT');

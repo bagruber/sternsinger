@@ -28,6 +28,7 @@ js/
   groups.js      Gebietsfarben, Tagesfarben, Halbtage (die Gruppen selbst sind Daten)
   saves.js       Dialog für Speicherstände und Zurücksetzen im Admin
   brush.js       Pinsel für Finger und Maus
+  streets.js     Straßennetz, Wegsuche und die Grenzlinie entlang der Straßen
   sharepic.js    Bild vom Halbtag oder Tag für den Gruppen-Chat
   overview.js    Übersicht für Gruppen: eigener Stand und alle Gruppen, nur zum Ansehen
   map-util.js    nur zeichnen, was im Bild ist; Treffer unter dem Pinsel

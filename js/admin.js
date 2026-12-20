@@ -6,6 +6,8 @@
 // "Ansehen" picks nothing and opens a single building's card instead.
 // "Radierer" is the brush with the target fixed to "Keine Gruppe", so taking
 // a few houses back does not cost the chosen target.
+// "Grenze" has nothing to do with buildings: it marks stretches of street as
+// territory borders, or draws one freely where no street separates.
 
 import { groupColor, groupLabel } from "./groups.js";
 import { state, facts, commit, load, useKey, roleOf, drain } from "./store.js";
@@ -15,9 +17,12 @@ import { createCuller } from "./map-util.js";
 import { setupSyncChip } from "./sync-chip.js";
 import { showToast, askForKey } from "./ui.js";
 import { setupSaves } from "./saves.js";
+import { loadStreets, borderLayer } from "./streets.js";
 
 const MIN_BRUSH_ZOOM = 14;
 const CLOSE_PX = 12;            // a click this near the first corner closes the area
+const CORNER_PX = 14;           // free drawing: a click this near a junction or an earlier corner lands on it
+const HIT_PX = 10;              // Shift+click this near a freely drawn line takes it away
 const NONE = "·none", UNINHABITED = "·uninhabited", INHABITED = "·inhabited";   // targets that aren't groups
 const NEUTRAL = "#8a90a3";
 const GOLD = "#ffc107";
@@ -28,6 +33,8 @@ const HINTS = {
   brush:  "Ziehen malt. Leertaste halten verschiebt die Karte.",
   eraser: "Ziehen macht Gebäude wieder frei, egal von welcher Gruppe. Leertaste halten verschiebt die Karte.",
   area:   "Ecken anklicken, Doppelklick oder Enter schließt die Fläche. Esc bricht ab, die Rücktaste nimmt die letzte Ecke zurück.",
+  border: "Zwei Punkte auf Straßen anklicken: Die Linie folgt den Straßen dazwischen und geht mit jedem Klick weiter. Esc setzt ab. Mit Umschalt nimmt der Klick die Strecke wieder weg.",
+  free:   "Für die Stellen ohne Straße: Jeder Klick setzt eine Ecke, dazwischen läuft die Linie gerade. Nah herangezoomt liegen die Grundstücksgrenzen zum Nachzeichnen darunter. Esc setzt ab, Umschalt+Klick auf eine freie Linie nimmt sie weg.",
 };
 
 let tool = "hand";
@@ -39,6 +46,9 @@ const history = [];             // one entry per action: the ops that undo it
 let buildings = [];
 const layersById = new Map();
 let culler;
+/** @type {import("./streets.js").Streets} */
+let streets;
+let borders;                    // the drawn borders, see borderLayer()
 
 // ─── Map ─────────────────────────────────────────────────────────────────────
 // Canvas instead of SVG: at town-wide zoom all ~7000 outlines are on screen.
@@ -126,9 +136,11 @@ function act(...ops) {
     return;
   }
   restyle(ops.flatMap(op => op.ids ?? [op.building_id]).filter(Boolean));
+  showBorders();
   renderTargets();
   if (selected) renderDetail();
 }
+const showBorders = () => borders.show(state.borders, state.lines.values());
 
 function applyTo(ids) {
   const changed = ids.filter(id => !alreadyThere(id));
@@ -255,14 +267,18 @@ function renderAccess() {
 // ─── Tools ───────────────────────────────────────────────────────────────────
 function setTool(t) {
   if (tool === "area" && t !== "area") cancelArea();
+  anchor = reach = null;
   tool = t;
   document.querySelectorAll(".tool").forEach(b => b.classList.toggle("active", b.dataset.tool === t));
-  document.getElementById("tool-hint").textContent = HINTS[t];
+  document.getElementById("tool-hint").textContent = HINTS[t === "border" && free ? "free" : t];
+  document.getElementById("border-mode").hidden = t !== "border";
   document.getElementById("brush-size").hidden = t !== "brush" && t !== "eraser";
-  document.getElementById("target-section").classList.toggle("idle", t === "hand" || t === "eraser");
+  document.getElementById("target-section").classList.toggle("idle", t === "hand" || t === "eraser" || t === "border");
   document.body.dataset.tool = t;
-  if (t === "area") map.doubleClickZoom.disable(); else map.doubleClickZoom.enable();
+  if (t === "area" || t === "border") map.doubleClickZoom.disable(); else map.doubleClickZoom.enable();
+  if (t === "border") map.boxZoom.disable(); else map.boxZoom.enable();   // Shift belongs to the tool
   brush.refreshDragPolicy();
+  redrawBorderTool();
 }
 
 function onBuildingClick(id) {
@@ -377,6 +393,111 @@ map.on("mousemove", (e) => {
   frame = requestAnimationFrame(redrawArea);
 });
 
+// ─── Border: a marker line along the streets ─────────────────────────────────
+// A point of the line is a street node, or with free drawing any place: { node: number|null, at: [lat, lng] }.
+let anchor = null;              // the point the line continues from
+let reach = null;               // the point under the mouse
+let erasing = false;            // Shift held: the stretch is taken away instead
+let free = false;               // straight lines from click to click instead of following the streets
+let network;                    // every street as a thin line, shown while the tool is in hand
+const borderDraft = L.layerGroup().addTo(map);
+// Property boundaries to trace when drawing freely. Bavaria's survey office only serves them close up.
+const parcels = L.tileLayer.wms("https://geoservices.bayern.de/od/wms/alkis/v1/parzellarkarte", {
+  layers: "by_alkis_parzellarkarte_umr_schwarz", format: "image/png", transparent: true,
+  minZoom: 17, maxZoom: 19, opacity: 0.8,
+  attribution: "Grundstücke © Bayerische Vermessungsverwaltung, CC BY 4.0",
+});
+
+const samePoint = (a, b) => a.at[0] === b.at[0] && a.at[1] === b.at[1];
+const px = (latlng) => map.latLngToContainerPoint(latlng);
+
+/** The point a click at `latlng` means, or null where the streets are too far away to follow. */
+function pointAt(latlng) {
+  const node = streets.nearest(latlng, map, free ? CORNER_PX : undefined);
+  if (node !== null) return { node, at: streets.at(node) };
+  if (!free) return null;
+  const here = px(latlng);
+  for (const pts of state.lines.values()) {
+    for (const corner of pts) if (px(corner).distanceTo(here) <= CORNER_PX) return { node: null, at: corner };
+  }
+  return { node: null, at: [latlng.lat, latlng.lng] };
+}
+
+/** The freely drawn line under a click, by id. */
+function lineAt(latlng) {
+  const here = px(latlng);
+  for (const [id, pts] of state.lines) {
+    for (let i = 1; i < pts.length; i++) {
+      if (L.LineUtil.pointToSegmentDistance(here, px(pts[i - 1]), px(pts[i])) <= HIT_PX) return id;
+    }
+  }
+  return null;
+}
+
+function redrawBorderTool() {
+  borderDraft.clearLayers();
+  if (tool === "border" && free) parcels.addTo(map); else parcels.remove();
+  if (tool !== "border") { network?.remove(); return; }
+  const none = { interactive: false, pane: "area", renderer: areaRenderer };
+  network ??= L.polyline(streets.lines(), { ...none, color: "#0b5fff", weight: 1.5, opacity: 0.4 });
+  network.addTo(map);
+  const color = erasing ? "#e5484d" : "#0b5fff";
+  const draft = { ...none, color, weight: 7, opacity: 0.75, lineCap: "round" };
+  if (anchor && reach && !samePoint(anchor, reach)) {
+    if (free) L.polyline([anchor.at, reach.at], draft).addTo(borderDraft);
+    else if (anchor.node !== null) {
+      const way = streets.route(anchor.node, reach.node);
+      if (way) L.polyline(streets.lines(way), draft).addTo(borderDraft);
+    }
+  }
+  if (reach) L.circleMarker(reach.at, { ...none, radius: 5, color, weight: 2, fillColor: "#fff", fillOpacity: 1 }).addTo(borderDraft);
+  if (anchor) L.circleMarker(anchor.at, { ...none, radius: 7, color: "#0b0d14", weight: 2, fillColor: color, fillOpacity: 1 }).addTo(borderDraft);
+}
+
+map.on("click", (e) => {
+  if (tool !== "border") return;
+  const shift = e.originalEvent.shiftKey;
+  const hit = shift ? lineAt(e.latlng) : null;
+  if (hit) return act({ op: "line", id: hit, pts: null });
+  const point = pointAt(e.latlng);
+  if (!point) return;
+  // A click on the last point puts the pen down. So does a street click after a free corner: no street leads there.
+  if (!anchor || samePoint(point, anchor) || (!free && anchor.node === null)) {
+    anchor = anchor && samePoint(point, anchor) ? null : point;
+    return redrawBorderTool();
+  }
+  if (free) {
+    if (!shift) act({ op: "line", id: crypto.randomUUID().replaceAll("-", "").slice(0, 12), pts: [anchor.at, point.at] });
+  } else {
+    const way = streets.route(anchor.node, point.node);
+    if (!way) return showToast("Zwischen den beiden Punkten gibt es keinen Weg entlang der Straßen");
+    const ids = way.filter(id => state.borders.has(id) === shift);
+    if (ids.length) act({ op: "border", ids, value: !shift });
+  }
+  anchor = point;
+  redrawBorderTool();
+});
+map.on("mousemove", (e) => {
+  if (tool !== "border") return;
+  const point = pointAt(e.latlng);
+  if (e.originalEvent.shiftKey === erasing && (point && reach ? samePoint(point, reach) : point === reach)) return;
+  reach = point;
+  erasing = e.originalEvent.shiftKey;
+  redrawBorderTool();
+});
+document.querySelectorAll("#border-mode button").forEach(b => b.addEventListener("click", () => {
+  free = !!b.dataset.free;
+  document.querySelectorAll("#border-mode button").forEach(x => x.classList.toggle("active", x === b));
+  document.getElementById("tool-hint").textContent = HINTS[free ? "free" : "border"];
+  reach = null;
+  redrawBorderTool();
+}));
+for (const type of ["keydown", "keyup"]) window.addEventListener(type, (e) => {
+  if (e.key !== "Shift" || tool !== "border") return;
+  erasing = e.shiftKey;
+  redrawBorderTool();
+});
+
 // ─── Building card ───────────────────────────────────────────────────────────
 function select(id) {
   const before = selected;
@@ -423,12 +544,13 @@ function undo() {
   commit(...ops);
   if (isGroup(target) && !groupColor(target)) target = NONE;   // the undone step had added this group
   restyle(ops.flatMap(op => op.ids ?? [op.building_id]).filter(Boolean));
+  showBorders();
   renderTargets();
   if (selected) renderDetail();
 }
 
 // ─── Keys ────────────────────────────────────────────────────────────────────
-const TOOL_KEYS = { a: "hand", e: "single", p: "brush", r: "eraser", f: "area" };
+const TOOL_KEYS = { a: "hand", e: "single", p: "brush", r: "eraser", f: "area", g: "border" };
 window.addEventListener("keydown", (e) => {
   // The brush slider keeps focus after dragging; letters mean nothing to it.
   if (e.target.matches("textarea, select, input:not([type=range])") || document.querySelector("dialog[open]")) return;
@@ -443,6 +565,7 @@ window.addEventListener("keydown", (e) => {
   else if (tool === "area" && k === "enter") closeArea();
   else if (tool === "area" && k === "escape") cancelArea();
   else if (tool === "area" && k === "backspace") { corners.pop(); redrawArea(); }
+  else if (tool === "border" && k === "escape") { anchor = null; redrawBorderTool(); }
   else if (k === "escape" && selected) select(null);
 });
 
@@ -474,7 +597,7 @@ window.addEventListener("load", () => window.lucide?.createIcons());
 
   let source;
   try {
-    [source, buildings] = await Promise.all([load(), loadBuildings()]);
+    [source, buildings, streets] = await Promise.all([load(), loadBuildings(), loadStreets()]);
   } catch (e) {
     document.getElementById("tool-hint").textContent = `Daten konnten nicht geladen werden (${e.message}). Seite neu laden.`;
     return;
@@ -501,6 +624,8 @@ window.addEventListener("load", () => window.lucide?.createIcons());
     culler.refresh();
   });
   if (isGroup(target) && !groupColor(target)) target = NONE;   // remembered from before it was deleted
+  borders = borderLayer(map, streets, 440);   // above the buildings, below the tools' own drawings
+  showBorders();
   wireDetail();
   setupSaves();
   setBrushRadius(brushRadius);

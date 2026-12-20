@@ -4,6 +4,7 @@ import { state, facts, annKey, amountKey, commit, load, useKey, roleOf } from ".
 import { loadBuildings, isInhabited } from "./buildings.js";
 import { setupBrush } from "./brush.js";
 import { createCuller } from "./map-util.js";
+import { loadStreets, borderLayer } from "./streets.js";
 import { setupSyncChip } from "./sync-chip.js";
 import { showToast, askForKey } from "./ui.js";
 import { drawSharepic, pictureFile, sharePicture } from "./sharepic.js";
@@ -34,6 +35,7 @@ const undoStack = [];           // one entry per action: the ops that undo it
 let buildings = [];
 const layersById = new Map();
 let culler;
+let borders;                    // the border line, once there is a border to show
 
 const own = (id) => state.annotations.get(annKey(id, groupId));
 
@@ -135,6 +137,7 @@ function deriveFromState() {
     culler.refresh();
     for (const [id, layer] of layersById) bindBadge(id, layer);
   }
+  showBorders();
   updateProgress();
 }
 
@@ -158,6 +161,13 @@ function findAnnexes() {
     houseOf.set(b.id, parent);
     if (parent) annexesOf.set(parent, [...(annexesOf.get(parent) ?? []), b.id]);
   }
+}
+
+// The streets are only fetched once the admin has drawn a border.
+async function showBorders() {
+  if (!state.borders.size && !state.lines.size && !borders) return;
+  borders ??= loadStreets().then(streets => borderLayer(map, streets, 450));
+  (await borders).show(state.borders, state.lines.values());
 }
 
 /** Two hex colours mixed, t = share of the second. */

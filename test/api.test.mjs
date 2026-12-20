@@ -304,3 +304,41 @@ test("reset empties the marks, or everything but the list of groups", async () =
   const { log } = await (await get("export", "admin-dev")).json();
   assert.deepEqual(JSON.parse(log.at(-1).op), { op: "reset", scope: "all" });
 });
+
+test("borders are lists of street pieces, only the admin draws them, saves carry them", async () => {
+  assert.equal((await ops([{ op: "border", ids: ["4711.0"], value: true }], "gruppe-dev")).status, 403);
+  assert.equal((await ops([{ op: "border", ids: ["w4711"], value: true }], "admin-dev")).status, 400);
+  await ops([{ op: "border", ids: ["4711.0", "4711.1", "4712.3"], value: true }], "admin-dev");
+  await ops([{ op: "border", ids: ["4711.1", "4711.1"], value: true }], "admin-dev");   // twice is once
+  await ops([{ op: "border", ids: ["4712.3", "9.9"], value: false }], "admin-dev");
+  assert.deepEqual((await state()).borders.sort(), ["4711.0", "4711.1"]);
+
+  const { saves } = await (await post("save", { name: "Mit Grenze" })).json();
+  await ops([{ op: "border", ids: ["4711.0"], value: false }, { op: "border", ids: ["5.5"], value: true }], "admin-dev");
+  await post("load", { id: saves[0].id });
+  assert.deepEqual((await state()).borders.sort(), ["4711.0", "4711.1"]);
+  await post("unsave", { id: saves[0].id });
+  await post("reset", { scope: "marks" });
+  assert.equal((await state()).borders.length, 2);
+  await post("reset", { scope: "all" });
+  assert.deepEqual((await state()).borders, []);
+});
+
+test("a border can be drawn freely: corners by id, replaced and removed as a whole", async () => {
+  const a = [[48.47, 11.93], [48.471, 11.931]];
+  assert.equal((await ops([{ op: "line", id: "abc123def456", pts: a }], "gruppe-dev")).status, 403);
+  assert.equal((await ops([{ op: "line", id: "abc123def456", pts: [[48.47, 11.93]] }], "admin-dev")).status, 400);
+  assert.equal((await ops([{ op: "line", id: "abc123def456", pts: [[48.47, "x"], [1, 2]] }], "admin-dev")).status, 400);
+  assert.equal((await ops([{ op: "line", id: "NO", pts: a }], "admin-dev")).status, 400);
+  await ops([{ op: "line", id: "abc123def456", pts: a }, { op: "line", id: "ffff00001111", pts: [[48.5, 11.9], [48.5, 11.91], [48.51, 11.91]] }], "admin-dev");
+  assert.deepEqual((await state()).lines.find(l => l.id === "abc123def456").pts, a);
+
+  const { saves } = await (await post("save", { name: "Mit freier Linie" })).json();
+  await ops([{ op: "line", id: "abc123def456", pts: null }], "admin-dev");
+  assert.deepEqual((await state()).lines.map(l => l.id), ["ffff00001111"]);
+  await post("load", { id: saves[0].id });
+  assert.equal((await state()).lines.length, 2);
+  await post("unsave", { id: saves[0].id });
+  await post("reset", { scope: "all" });
+  assert.deepEqual((await state()).lines, []);
+});

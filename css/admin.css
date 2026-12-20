@@ -62,7 +62,6 @@ kbd {
   grid-template-columns: 1fr 1fr;
   gap: 6px;
 }
-.tool[data-tool="area"] { grid-column: span 2; }   /* five tools: the last one takes the row */
 .tool {
   display: flex;
   align-items: center;
@@ -80,6 +79,21 @@ kbd {
 .tool:hover { border-color: var(--muted); }
 .tool.active { background: var(--accent); border-color: var(--accent); color: #fff; }
 .tool.active kbd { color: #fff; border-color: rgba(255,255,255,0.45); }
+
+#border-mode { display: flex; gap: 6px; margin-top: 10px; }
+#border-mode[hidden] { display: none; }
+#border-mode button {
+  flex: 1;
+  padding: 7px 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+#border-mode button.active { border-color: var(--accent); color: #fff; background: color-mix(in srgb, var(--accent) 22%, var(--surface)); }
 
 #tool-hint {
   margin-top: 10px;
@@ -290,7 +304,9 @@ body.admin #sync-chip {
 body.admin[data-tool="brush"] #map,
 body.admin[data-tool="eraser"] #map { cursor: none; }
 body.admin[data-tool="area"] #map,
-body.admin[data-tool="area"] .leaflet-interactive { cursor: crosshair; }
+body.admin[data-tool="area"] .leaflet-interactive,
+body.admin[data-tool="border"] #map,
+body.admin[data-tool="border"] .leaflet-interactive { cursor: crosshair; }
 body.admin #toast { bottom: 24px; left: calc(var(--panel-w) + (100% - var(--panel-w)) / 2); }
 
 .leaflet-area-pane { pointer-events: none; }

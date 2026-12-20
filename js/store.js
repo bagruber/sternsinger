@@ -36,6 +36,8 @@
  *   | {op:"access", group_id:string, granted_group_id:string, value:boolean}
  *   | {op:"amount", group_id:string, day:number, period:string, amount_cents:number, notes:string|null}
  *   | {op:"group", name:string, slot:number|null, label?:string}
+ *   | {op:"border", ids:string[], value:boolean}
+ *   | {op:"line", id:string, pts:[number, number][]|null}
  * } Op
  */
 
@@ -55,6 +57,10 @@ export const state = {
   access: new Set(),
   /** @type {Map<string, {amount_cents:number, notes:string|null}>} keyed by amountKey() */
   amounts: new Map(),
+  /** @type {Set<string>} pieces of street marked as territory border, ids from data/streets.json */
+  borders: new Set(),
+  /** @type {Map<string, [number, number][]>} borders drawn freely, [lat, lng] corners by id. pts null in an op = gone */
+  lines: new Map(),
 };
 
 export const annKey = (buildingId, groupId) => `${buildingId}|${groupId}`;
@@ -118,6 +124,12 @@ function apply(op) {
       state.groups = state.groups.filter(g => g.name !== op.name);
       if (op.slot !== null) state.groups.push({ name: op.name, slot: op.slot, label: op.label?.trim() || op.name });
       state.groups.sort((a, b) => a.slot - b.slot || a.name.localeCompare(b.name));
+      break;
+    case "border":
+      for (const id of op.ids) if (op.value) state.borders.add(id); else state.borders.delete(id);
+      break;
+    case "line":
+      if (op.pts) state.lines.set(op.id, op.pts); else state.lines.delete(op.id);
       break;
   }
 }
@@ -190,6 +202,12 @@ function inverse(op) {
       const old = state.groups.find(g => g.name === op.name);
       return [old ? { op: "group", ...old } : { op: "group", name: op.name, slot: null }];
     }
+    case "border": {
+      const was = (value) => ({ op: "border", ids: op.ids.filter(id => state.borders.has(id) === value), value });
+      return [was(true), was(false)].filter(o => o.ids.length);
+    }
+    case "line":
+      return [{ op: "line", id: op.id, pts: state.lines.get(op.id) ?? null }];
   }
 }
 
@@ -273,6 +291,8 @@ function fill(rows) {
   state.annotations = new Map(rows.annotations.map(a => [annKey(a.building_id, a.group_id), a]));
   state.access = new Set(rows.access.map(a => `${a.group_id}|${a.granted_group_id}`));
   state.amounts = new Map(rows.amounts.map(({ group_id, day, period, ...v }) => [amountKey(group_id, day, period), v]));
+  state.borders = new Set(rows.borders ?? []);
+  state.lines = new Map((rows.lines ?? []).map(l => [l.id, l.pts]));
 }
 
 /**

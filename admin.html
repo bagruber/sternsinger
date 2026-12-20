@@ -44,8 +44,13 @@
       <button class="tool" data-tool="brush"><i data-lucide="paintbrush-2"></i><span>Pinsel</span><kbd>P</kbd></button>
       <button class="tool" data-tool="eraser"><i data-lucide="eraser"></i><span>Radierer</span><kbd>R</kbd></button>
       <button class="tool" data-tool="area"><i data-lucide="pentagon"></i><span>Fläche</span><kbd>F</kbd></button>
+      <button class="tool" data-tool="border"><i data-lucide="highlighter"></i><span>Grenze</span><kbd>G</kbd></button>
     </div>
     <p id="tool-hint"></p>
+    <div id="border-mode" hidden>
+      <button type="button" data-free="" class="active">Straßen folgen</button>
+      <button type="button" data-free="1">Frei zeichnen</button>
+    </div>
     <label id="brush-size" hidden>
       <span>Pinselstärke</span>
       <input type="range" id="brush-range" min="6" max="140" step="2" />
