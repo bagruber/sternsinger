@@ -1,53 +1,149 @@
 /* css/style.css */
 
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&family=JetBrains+Mono:wght@500&display=swap');
+/* Version 5.3.0 of @fontsource-variable/atkinson-hyperlegible-next, the one the other apps use. */
+@font-face {
+  font-family: "Atkinson Hyperlegible Next";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 800;
+  src: url("../assets/atkinson-hyperlegible-next-latin-wght-normal.woff2") format("woff2-variations");
+}
 
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
+/* Paper and ink by day, the same the other way round when the phone is set to dark.
+   --accent is the ink an active control is filled with, --on-accent what is written on it. */
 :root {
-  --bg:       #0f1117;
-  --surface:  #1a1d27;
-  --border:   #2a2d3a;
-  --text:     #e8eaf0;
-  --muted:    #7a7f96;
-  --accent:   #4f8ef7;
-  --radius:   14px;
-  --bar-h:    104px;
+  color-scheme: light dark;
+  --bg:        #f6f3ec;
+  --surface:   #fffdf8;
+  --tint:      #e6e2d8;   /* a control at rest */
+  --border:    #d9d4c7;
+  --text:      #1c1e26;
+  --muted:     #6f6c63;
+  --accent:    #1c1e26;
+  --on-accent: #f6f3ec;
+  --danger:    #b3261e;
+  --warn:      #a85800;
+  --radius:    16px;
+  --head-h:    106px;
+  --bar-h:     122px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg:        #14161b;
+    --surface:   #20232a;
+    --tint:      #2b2e37;
+    --border:    #363a44;
+    --text:      #f1efe9;
+    --muted:     #9b9ea7;
+    --accent:    #f1efe9;
+    --on-accent: #14161b;
+    --danger:    #ff8a7d;
+    --warn:      #f0a35e;
+  }
 }
 
 html, body {
   height: 100%;
-  font-family: 'DM Sans', sans-serif;
+  font-family: "Atkinson Hyperlegible Next", system-ui, sans-serif;
+  font-size: 15px;
   background: var(--bg);
   color: var(--text);
   overflow: hidden;
   -webkit-tap-highlight-color: transparent;
   touch-action: none;
 }
+button, input, textarea, select { font-family: inherit; }
 
 /* ── MAP ── */
 #map {
   position: fixed;
-  inset: 0;
-  bottom: var(--bar-h);
+  inset: var(--head-h) 0 var(--bar-h) 0;
   z-index: 1;
 }
 
 /* Streets and names stay readable but step back behind the buildings. */
 .base-map { filter: saturate(0.35) contrast(0.8) brightness(1.08); }
 
+/* ── HEADER ── */
+#top-hud {
+  position: fixed;
+  top: 0; left: 0; right: 0;
+  height: var(--head-h);
+  z-index: 1000;
+  display: grid;
+  grid-template-rows: 24px 6px 40px;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--bg);
+  border-bottom: 1.5px solid var(--text);
+}
+.hud-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+
+#group-chip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  font-size: 18px;
+  font-weight: 800;
+  cursor: pointer;
+}
+#group-chip #group-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#group-chip svg { width: 16px; height: 16px; flex-shrink: 0; color: var(--muted); }
+
+/* How far the group is: visited of all houses in its territory. */
+#progress-chip {
+  font-size: 14px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+#progress-chip.hidden { display: none; }
+#progress-bar {
+  display: flex;
+  gap: 2px;
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--tint);
+}
+#progress-bar i { display: block; height: 100%; }
+
+#amount-btn, #overview-btn {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 40px;
+  border: none;
+  border-radius: 12px;
+  background: var(--tint);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+#amount-btn svg, #overview-btn svg { width: 18px; height: 18px; }
+
 /* ── BOTTOM BAR ── */
 #bottom-bar {
   position: fixed;
   bottom: 0; left: 0; right: 0;
   height: var(--bar-h);
-  background: var(--surface);
-  border-top: 1px solid var(--border);
+  background: var(--bg);
+  border-top: 1.5px solid var(--text);
   display: flex;
   flex-direction: column;
   z-index: 1000;
-  padding: 6px 10px 8px;
-  gap: 4px;
+  padding: 10px 10px 12px;
+  gap: 8px;
 }
 
 .bar-row {
@@ -56,75 +152,60 @@ html, body {
   gap: 8px;
 }
 
-.bar-row-top { justify-content: center; }
-.bar-row-bottom { justify-content: space-between; }
+.bar-row-top { justify-content: space-between; }
 
 /* ── MODE BUTTONS ── */
 .mode-group {
   display: flex;
-  gap: 4px;
-  background: var(--bg);
-  padding: 4px;
-  border-radius: 12px;
+  flex: 3;
+  gap: 6px;
 }
 
-.mode-btn {
+.mode-btn, #undo-btn {
+  flex: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-  padding: 5px 6px;
+  gap: 3px;
+  height: 52px;
   border: none;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--muted);
+  border-radius: 12px;
+  background: var(--tint);
+  color: var(--text);
   cursor: pointer;
-  transition: background 0.15s, color 0.15s;
   min-width: 0;
 }
 
-.mode-btn svg, #undo-btn svg { width: 18px; height: 18px; }
+.mode-btn svg, #undo-btn svg { width: 20px; height: 20px; }
 
-.mode-btn span.label {
-  font-size: 9px;
-  font-family: 'JetBrains Mono', monospace;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+.mode-btn span.label, #undo-btn span.label {
+  font-size: 12.5px;
+  font-weight: 600;
 }
 
 .mode-btn.active {
   background: var(--accent);
-  color: #fff;
-}
-
-.mode-btn:not(.active):hover {
-  background: var(--border);
-  color: var(--text);
+  color: var(--on-accent);
 }
 
 /* ── DAY PICKER ── */
 #day-picker {
   display: flex;
-  gap: 4px;
+  gap: 6px;
   align-items: center;
-  background: var(--bg);
-  padding: 4px;
-  border-radius: 12px;
 }
 
 .day-btn {
-  width: 30px;
-  height: 30px;
+  width: 36px;
+  height: 36px;
   border-radius: 50%;
-  border: 2px solid var(--day-color, var(--border));
+  border: 2.5px solid var(--day-color, var(--border));
   background: transparent;
-  color: var(--day-color, var(--muted));
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 13px;
-  font-weight: 600;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 700;
   cursor: pointer;
-  transition: background 0.15s, transform 0.15s;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -133,61 +214,39 @@ html, body {
 
 .day-btn.active {
   background: var(--day-color);
-  color: #fff;
-  transform: scale(1.1);
+  color: var(--day-ink);
 }
 
 /* ── PERIOD TOGGLE ── */
+/* takes the room the four days leave, so the row also fits a narrow phone */
 #period-toggle {
   display: flex;
-  background: var(--bg);
-  padding: 4px;
+  flex: 1;
+  min-width: 0;
+  max-width: 240px;
+  background: var(--tint);
+  padding: 3px;
   border-radius: 12px;
   gap: 2px;
 }
 
 .period-btn {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 8px;
+  flex: 1;
+  height: 34px;
+  padding: 0 4px;
   border: none;
-  border-radius: 8px;
+  border-radius: 9px;
   background: transparent;
-  color: var(--muted);
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 11px;
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
-  transition: background 0.15s, color 0.15s;
 }
-
-.period-btn svg { width: 14px; height: 14px; }
 
 .period-btn.active {
   background: var(--accent);
-  color: #fff;
-}
-
-/* ── UNDO BUTTON ── */
-#undo-btn {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  padding: 5px 8px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-  transition: background 0.15s, color 0.15s;
-  flex-shrink: 0;
-}
-
-#undo-btn span.label {
-  font-size: 9px;
-  font-family: 'JetBrains Mono', monospace;
-  text-transform: uppercase;
+  color: var(--on-accent);
 }
 
 /* Visual cue while in edit mode */
@@ -202,17 +261,11 @@ body.edit-mode #map { cursor: crosshair; }
   -webkit-touch-callout: none;
 }
 
-#undo-btn:hover {
-  background: var(--border);
-  color: var(--text);
-}
-
-/* ── GROUP MODAL ── */
+/* ── DIALOGS ── */
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0,0,0,0.6);
-  backdrop-filter: blur(4px);
+  background: rgba(20, 22, 27, 0.55);
   z-index: 3000;
   display: flex;
   align-items: center;
@@ -224,21 +277,21 @@ body.edit-mode #map { cursor: crosshair; }
 
 .modal-box {
   background: var(--surface);
-  border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 28px 24px;
+  padding: 24px 20px 20px;
   width: 100%;
   max-width: 360px;
 }
 
 .modal-box h2 {
-  font-size: 18px;
-  font-weight: 600;
+  font-size: 20px;
+  font-weight: 800;
   margin-bottom: 6px;
 }
 
 .modal-box p {
-  font-size: 13px;
+  font-size: 14px;
+  line-height: 1.4;
   color: var(--muted);
   margin-bottom: 18px;
 }
@@ -246,19 +299,17 @@ body.edit-mode #map { cursor: crosshair; }
 .modal-box input, .modal-box textarea {
   width: 100%;
   background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 9px;
+  border: 1.5px solid var(--border);
+  border-radius: 10px;
   padding: 10px 12px;
   color: var(--text);
-  font-family: 'DM Sans', sans-serif;
-  font-size: 15px;
+  font-size: 16px;
   outline: none;
-  transition: border-color 0.15s;
   margin-bottom: 12px;
 }
 
 .modal-box input:focus, .modal-box textarea:focus {
-  border-color: var(--accent);
+  border-color: var(--text);
 }
 
 .modal-box textarea { resize: none; height: 80px; }
@@ -270,124 +321,141 @@ body.edit-mode #map { cursor: crosshair; }
 
 .btn-primary {
   flex: 1;
+  min-height: 46px;
   padding: 10px;
   background: var(--accent);
   border: none;
-  border-radius: 9px;
-  color: #fff;
-  font-weight: 600;
-  font-size: 14px;
+  border-radius: 12px;
+  color: var(--on-accent);
+  font-weight: 700;
+  font-size: 15px;
   cursor: pointer;
-  transition: opacity 0.15s;
 }
-
-.btn-primary:hover { opacity: 0.88; }
 
 .btn-secondary {
+  min-height: 46px;
   padding: 10px 16px;
-  background: var(--border);
+  background: var(--tint);
   border: none;
-  border-radius: 9px;
-  color: var(--muted);
-  font-size: 14px;
+  border-radius: 12px;
+  color: var(--text);
+  font-weight: 600;
+  font-size: 15px;
   cursor: pointer;
-  transition: background 0.15s;
 }
 
-.btn-secondary:hover { background: #333; color: var(--text); }
+/* ── START: which group ── */
+.start {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  overflow-y: auto;
+  touch-action: pan-y;
+  background: var(--bg);
+  padding: 20px 20px 32px;
+}
+.start.hidden { display: none; }
+.start-inner { max-width: 420px; margin: 0 auto; }
+/* The drawing as a mask, so its lines take the ink of the page. */
+.start .figure {
+  width: 168px;
+  aspect-ratio: 704 / 739;
+  margin-left: -8px;
+  background: var(--text);
+  -webkit-mask: url("../assets/ministrant.svg") center / contain no-repeat;
+  mask: url("../assets/ministrant.svg") center / contain no-repeat;
+}
+.start h1 { margin-top: 10px; font-size: 28px; line-height: 1.05; font-weight: 800; }
+.start p { margin: 6px 0 16px; color: var(--muted); }
+#group-back {
+  display: block;
+  margin: 18px auto 0;
+  padding: 10px;
+  background: none;
+  border: none;
+  color: var(--muted);
+  font-size: 15px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+#group-back.hidden { display: none; }
 
 #group-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 .group-option {
   width: 100%;
+  min-height: 50px;
   text-align: left;
-  padding: 12px 14px;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 9px;
+  padding: 12px 16px;
+  background: var(--tint);
+  border: none;
+  border-radius: 12px;
   color: var(--text);
-  font-family: 'DM Sans', sans-serif;
-  font-size: 15px;
-  cursor: pointer;
-  transition: border-color 0.15s, background 0.15s;
-}
-
-.group-option:hover, .group-option:focus {
-  border-color: var(--accent);
-  background: var(--border);
-  outline: none;
-}
-
-/* ── DETAIL DIALOG ── */
-.detail-section {
-  margin-bottom: 14px;
-}
-.detail-section label {
-  display: block;
-  font-size: 11px;
-  font-family: 'JetBrains Mono', monospace;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--muted);
-  margin-bottom: 6px;
-}
-
-.detail-colors {
-  display: flex;
-  gap: 6px;
-}
-.detail-color {
-  flex: 1;
-  height: 36px;
-  border-radius: 8px;
-  border: 2px solid transparent;
-  background: var(--day-color, var(--bg));
-  color: #fff;
-  font-family: 'JetBrains Mono', monospace;
+  font-size: 16px;
   font-weight: 600;
   cursor: pointer;
-  transition: transform 0.1s;
 }
-.detail-color.none {
-  background: var(--bg);
-  color: var(--muted);
-  border-color: var(--border);
-}
-.detail-color.active {
-  border-color: #fff;
-  transform: scale(1.05);
-}
-.detail-color.none.active { border-color: var(--accent); color: var(--text); }
 
-.detail-tags {
+/* ── THE SHEET FOR ONE HOUSE ── */
+.sheet-backdrop { align-items: flex-end; padding: 0; }
+.sheet {
   display: flex;
-  gap: 8px;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  max-width: 480px;
+  padding: 18px 14px 18px;
+  background: var(--surface);
+  border-radius: 20px 20px 0 0;
 }
-.tag-toggle {
-  flex: 1;
+.sheet h2 { font-size: 18px; font-weight: 800; margin-bottom: 2px; }
+.answer {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 8px 10px;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  color: var(--muted);
-  font-size: 13px;
+  gap: 12px;
+  width: 100%;
+  min-height: 54px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 12px;
+  background: var(--tint);
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 600;
+  text-align: left;
   cursor: pointer;
-  transition: border-color 0.15s, color 0.15s, background 0.15s;
 }
-.tag-toggle svg { width: 16px; height: 16px; }
-.tag-toggle.active {
-  background: var(--accent);
-  border-color: transparent;
-  color: #fff;
+.answer[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+.answer .box {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  border: 2px solid currentColor;
+  border-radius: 5px;
 }
+.answer .box svg { width: 16px; height: 16px; stroke-width: 3; visibility: hidden; }
+.answer[aria-pressed="true"] .box svg { visibility: visible; }
+/* visited: the box takes the colour the house gets on the map */
+#detail-visited[aria-pressed="true"] .box { background: var(--day-color); border-color: var(--day-color); color: var(--day-ink); }
+.sheet textarea {
+  width: 100%;
+  height: 76px;
+  padding: 10px 12px;
+  background: var(--bg);
+  border: 1.5px solid var(--border);
+  border-radius: 12px;
+  color: var(--text);
+  font-size: 16px;
+  outline: none;
+  resize: none;
+}
+.sheet textarea:focus { border-color: var(--text); }
 
 /* ── AMOUNT DIALOG ── */
 #share-preview canvas {
@@ -406,15 +474,16 @@ body.edit-mode #map { cursor: crosshair; }
   padding: 10px;
   background: none;
   border: none;
-  color: var(--accent);
-  font: inherit;
+  color: var(--text);
+  font-size: 15px;
+  text-decoration: underline;
   cursor: pointer;
 }
 .share-again.hidden { display: none; }
 
 .amount-label {
   display: block;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
   margin-bottom: 12px;
 }
@@ -426,38 +495,6 @@ body.edit-mode #map { cursor: crosshair; }
   resize: none;
   height: 60px;
 }
-
-/* ── TOP HUD ── */
-#top-hud {
-  position: fixed;
-  top: 12px;
-  left: 12px;
-  right: 12px;            /* let HUD use available width before wrapping */
-  z-index: 1000;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  pointer-events: none;   /* gaps between chips don't block map */
-}
-#top-hud > * { pointer-events: auto; }
-
-#amount-btn, #overview-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 99px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  color: var(--text);
-  cursor: pointer;
-  text-decoration: none;
-  transition: border-color 0.15s;
-}
-#amount-btn:hover, #overview-btn:hover { border-color: var(--accent); }
-#amount-btn svg, #overview-btn svg { width: 16px; height: 16px; }
 
 /* ── OVERVIEW ── */
 #overview {
@@ -478,30 +515,28 @@ body.edit-mode #map { cursor: crosshair; }
   padding: 12px 0;
   background: var(--bg);
 }
-#overview h2 { font-size: 19px; }
+#overview h2 { font-size: 20px; font-weight: 800; }
 #overview-stand { color: var(--muted); font-size: 13px; }
 #overview-close {
   display: grid;
   place-items: center;
   width: 44px;
   height: 44px;
-  border-radius: 99px;
-  background: var(--surface);
-  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--tint);
+  border: none;
   color: var(--text);
   cursor: pointer;
 }
 #overview-close svg { width: 20px; height: 20px; }
 #overview h3 {
   margin: 22px 0 10px;
-  font-size: 12px;
-  font-weight: 500;
+  font-size: 14px;
+  font-weight: 600;
   color: var(--muted);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
 }
-.ov-big { font: 700 44px/1 'JetBrains Mono', monospace; }
-.ov-big small { margin-left: 8px; font: 500 15px 'DM Sans', sans-serif; color: var(--muted); }
+.ov-big { font-size: 46px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+.ov-big small { margin-left: 8px; font-size: 15px; font-weight: 500; color: var(--muted); }
 .ov-bar {
   display: flex;
   gap: 2px;
@@ -509,7 +544,7 @@ body.edit-mode #map { cursor: crosshair; }
   margin: 14px 0 4px;
   border-radius: 3px;
   overflow: hidden;
-  background: var(--border);
+  background: var(--tint);
 }
 .ov-bar i { display: block; }
 .ov-day {
@@ -521,9 +556,9 @@ body.edit-mode #map { cursor: crosshair; }
   font-size: 15px;
 }
 .ov-day i { display: inline-block; width: 10px; height: 10px; margin-right: 8px; border-radius: 2px; }
-.ov-money { font: 500 14px 'JetBrains Mono', monospace; }
+.ov-money { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .ov-money small, .ov-muted { color: var(--muted); }
-.ov-money small { font-family: 'DM Sans', sans-serif; }
+.ov-money small { font-weight: 400; }
 .ov-group {
   display: grid;
   grid-template-columns: 1fr 48px;
@@ -532,11 +567,11 @@ body.edit-mode #map { cursor: crosshair; }
   padding: 8px 0;
 }
 .ov-group b { font-weight: 500; }
-.ov-group span { text-align: right; font: 500 14px 'JetBrains Mono', monospace; }
-.ov-track { height: 6px; margin-top: 5px; border-radius: 3px; overflow: hidden; background: var(--border); }
-.ov-track i { display: block; height: 100%; background: #8b90a6; }
-.ov-group.me { margin: 0 -10px; padding: 10px; border-radius: 8px; background: var(--surface); }
-.ov-group.me b { font-weight: 700; }
+.ov-group span { text-align: right; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ov-track { height: 6px; margin-top: 5px; border-radius: 3px; overflow: hidden; background: var(--tint); }
+.ov-track i { display: block; height: 100%; background: var(--muted); }
+.ov-group.me { margin: 0 -10px; padding: 10px; border-radius: 12px; background: var(--surface); }
+.ov-group.me b { font-weight: 800; }
 .ov-group.me .ov-track i { background: var(--text); }
 .ov-sum {
   display: flex;
@@ -544,33 +579,9 @@ body.edit-mode #map { cursor: crosshair; }
   justify-content: space-between;
   margin-top: 10px;
   padding-top: 14px;
-  border-top: 1px solid var(--border);
+  border-top: 1.5px solid var(--text);
 }
-.ov-sum span:last-child { font: 700 20px 'JetBrains Mono', monospace; }
-
-#group-chip {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 99px;
-  padding: 5px 12px 5px 8px;
-  font-size: 12px;
-  font-family: 'JetBrains Mono', monospace;
-  cursor: pointer;
-  transition: border-color 0.15s;
-  max-width: 60vw;
-  min-width: 0;
-}
-#group-chip #group-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-#group-chip:hover { border-color: var(--accent); }
-
+.ov-sum span:last-child { font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; }
 
 /* ── ZOOM WARNING ── */
 #zoom-warning {
@@ -578,13 +589,11 @@ body.edit-mode #map { cursor: crosshair; }
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
-  background: rgba(15,17,23,0.85);
-  backdrop-filter: blur(8px);
-  border: 1px solid var(--border);
+  background: var(--accent);
   border-radius: 12px;
   padding: 12px 20px;
-  font-size: 13px;
-  color: var(--muted);
+  font-size: 14px;
+  color: var(--on-accent);
   z-index: 2000;
   pointer-events: none;
   text-align: center;
@@ -598,13 +607,12 @@ body.edit-mode #map { cursor: crosshair; }
   bottom: calc(var(--bar-h) + 12px);
   left: 50%;
   transform: translateX(-50%) translateY(10px);
-  background: #2a2d3a;
-  border: 1px solid var(--border);
-  border-radius: 99px;
-  padding: 8px 18px;
-  font-size: 13px;
-  color: var(--text);
-  z-index: 2000;
+  background: var(--accent);
+  border-radius: 12px;
+  padding: 9px 18px;
+  font-size: 14px;
+  color: var(--on-accent);
+  z-index: 3500;
   opacity: 0;
   transition: opacity 0.2s, transform 0.2s;
   white-space: nowrap;
@@ -618,19 +626,22 @@ body.edit-mode #map { cursor: crosshair; }
 
 /* ── SYNC CHIP (what has not reached the server yet) ── */
 #sync-chip {
-  padding: 5px 10px;
-  border-radius: 99px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  font-size: 12px;
-  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 12px;
+  background: var(--tint);
+  font-size: 13px;
+  color: var(--text);
   cursor: pointer;
   white-space: nowrap;
 }
+#sync-chip::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex-shrink: 0; }
 #sync-chip.hidden { display: none; }
-#sync-chip[data-state="offline"] { border-color: #e67e22; color: #f0a35e; }
-#sync-chip[data-state="syncing"] { border-color: var(--accent); color: var(--accent); }
-#sync-chip[data-state="error"]   { border-color: #e74c3c; color: #ff8a7d; }
+#sync-chip[data-state="offline"]::before { background: var(--warn); }
+#sync-chip[data-state="error"]::before   { background: var(--danger); }
 
 /* ── BRUSH RING (what a stroke covers) ── */
 .brush-ring {
@@ -644,43 +655,8 @@ body.edit-mode #map { cursor: crosshair; }
 }
 
 /* ── KEY GATE ── */
-.auth-error { margin-top: 10px; font-size: 13px; color: #ff8a7d; }
+.auth-error { margin-top: 10px; font-size: 14px; color: var(--danger); }
 .auth-error.hidden { display: none; }
-
-/* ── PROGRESS CHIP ── */
-/* Secondary HUD element; small + de-emphasised. Inline with a "·"
-   separator when there's room, stacked two-line on narrow phones. */
-#progress-chip {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 4px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 3px 8px;
-  font-size: 10px;
-  line-height: 1.15;
-  font-family: 'JetBrains Mono', monospace;
-  color: var(--muted);
-  letter-spacing: 0.02em;
-  white-space: nowrap;
-}
-#progress-chip.hidden { display: none; }
-#progress-chip .primary { color: var(--text); }
-#progress-chip .secondary::before { content: "· "; opacity: 0.6; }
-
-@media (max-width: 480px) {
-  #progress-chip {
-    flex-direction: column;
-    align-items: center;
-    gap: 0;
-    border-radius: 10px;
-    padding: 2px 8px;
-  }
-  #progress-chip .primary   { font-size: 10px; }
-  #progress-chip .secondary { font-size: 8.5px; opacity: 0.75; }
-  #progress-chip .secondary::before { content: none; }
-}
 
 /* ── COMMENT BADGE (Leaflet tooltip) ── */
 .comment-badge {
@@ -692,18 +668,17 @@ body.edit-mode #map { cursor: crosshair; }
 }
 
 /* ── LEAFLET overrides ── */
+.leaflet-container { font-family: inherit; }
+
 .leaflet-control-attribution {
-  background: rgba(15,17,23,0.6) !important;
-  color: var(--muted) !important;
+  background: rgba(255, 255, 255, 0.75) !important;
+  color: #55585f !important;
   font-size: 10px !important;
 }
 
+.leaflet-control-zoom { border: none !important; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25) !important; }
 .leaflet-control-zoom a {
   background: var(--surface) !important;
   color: var(--text) !important;
   border-color: var(--border) !important;
-}
-
-.leaflet-control-zoom a:hover {
-  background: var(--border) !important;
 }

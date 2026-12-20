@@ -6,7 +6,8 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="theme-color" content="#0f1117" />
+  <meta name="theme-color" content="#f6f3ec" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#14161b" media="(prefers-color-scheme: dark)" />
   <title>Gebäude-Marker</title>
 
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
@@ -43,20 +44,28 @@
 <!-- ── MAP ────────────────────────────────────────────────────── -->
 <div id="map"></div>
 
-<!-- ── TOP HUD ────────────────────────────────────────────────── -->
-<div id="top-hud">
-  <div id="group-chip" title="Gruppe wechseln">
-    <span id="group-label">–</span>
+<!-- ── HEADER ─────────────────────────────────────────────────── -->
+<header id="top-hud">
+  <div class="hud-row">
+    <div id="group-chip" title="Gruppe wechseln">
+      <span id="group-label">–</span>
+      <i data-lucide="chevron-down"></i>
+    </div>
+    <span id="progress-chip" class="hidden"></span>
   </div>
-  <div id="progress-chip" class="hidden" title="Fortschritt im eigenen Gebiet">0%</div>
-  <div id="sync-chip" class="hidden"></div>
-  <button id="amount-btn" title="Schicht-Betrag eintragen">
-    <i data-lucide="euro"></i>
-  </button>
-  <button id="overview-btn" title="Übersicht">
-    <i data-lucide="bar-chart-3"></i>
-  </button>
-</div>
+  <div id="progress-bar"></div>
+  <div class="hud-row">
+    <button id="amount-btn">
+      <i data-lucide="euro"></i>
+      <span>Betrag</span>
+    </button>
+    <button id="overview-btn">
+      <i data-lucide="bar-chart-3"></i>
+      <span>Übersicht</span>
+    </button>
+    <div id="sync-chip" class="hidden"></div>
+  </div>
+</header>
 
 <!-- ── ZOOM WARNING ───────────────────────────────────────────── -->
 <div id="zoom-warning" class="hidden">
@@ -68,23 +77,17 @@
 
   <div class="bar-row bar-row-top">
     <div id="period-toggle">
-      <button class="period-btn active" data-period="morning" title="Vor Mittag">
-        <i data-lucide="sun"></i>
-        <span>VM</span>
-      </button>
-      <button class="period-btn" data-period="afternoon" title="Nach Mittag">
-        <i data-lucide="sunset"></i>
-        <span>NM</span>
-      </button>
+      <button class="period-btn active" data-period="morning">Vor Mittag</button>
+      <button class="period-btn" data-period="afternoon">Nach Mittag</button>
     </div>
     <div id="day-picker"></div>
   </div>
 
   <div class="bar-row bar-row-bottom">
     <div class="mode-group">
-      <button class="mode-btn active" data-mode="idle" title="Navigieren">
+      <button class="mode-btn active" data-mode="idle" title="Karte bewegen, Haus antippen für Notiz und Wichtig">
         <i data-lucide="hand"></i>
-        <span class="label">Nav</span>
+        <span class="label">Bewegen</span>
       </button>
       <button class="mode-btn" data-mode="brush" title="Malen">
         <i data-lucide="paintbrush-2"></i>
@@ -94,58 +97,41 @@
         <i data-lucide="eraser"></i>
         <span class="label">Löschen</span>
       </button>
-      <button class="mode-btn" data-mode="detail" title="Detail">
-        <i data-lucide="square-pen"></i>
-        <span class="label">Detail</span>
-      </button>
     </div>
 
     <button id="undo-btn" title="Rückgängig">
       <i data-lucide="undo-2"></i>
-      <span class="label">Undo</span>
+      <span class="label">Rückgängig</span>
     </button>
   </div>
 
 </div>
 
-<!-- ── GROUP MODAL ────────────────────────────────────────────── -->
-<div id="group-modal" class="modal-backdrop hidden">
-  <div class="modal-box">
-    <h2>Gruppe wählen</h2>
-    <p>Alle Markierungen werden dieser Gruppe zugeordnet.</p>
+<!-- ── START: which group ─────────────────────────────────────── -->
+<div id="group-modal" class="start hidden">
+  <div class="start-inner">
+    <div class="figure" role="img" aria-label="Ministrant mit Kerze"></div>
+    <h1>Sternsinger Moosburg</h1>
+    <p>Welche Gruppe seid ihr?</p>
     <div id="group-list"></div>
+    <button id="group-back" class="hidden">Zurück zur Karte</button>
   </div>
 </div>
 
-<!-- ── DETAIL DIALOG ──────────────────────────────────────────── -->
-<div id="detail-dialog" class="modal-backdrop hidden">
-  <div class="modal-box">
-    <h2>Gebäude</h2>
-
-    <div class="detail-section">
-      <label>Farbe</label>
-      <div class="detail-colors" id="detail-colors"></div>
-    </div>
-
-    <div class="detail-section">
-      <label>Markierung</label>
-      <div class="detail-tags">
-        <button class="tag-toggle" data-tag="is_attention">
-          <i data-lucide="alert-circle"></i>
-          <span>Wichtig</span>
-        </button>
-      </div>
-    </div>
-
-    <div class="detail-section">
-      <label>Notiz zum Haus, für alle sichtbar</label>
-      <textarea id="detail-comment" placeholder="z. B. Spendenquittung gewünscht"></textarea>
-    </div>
-
-    <div class="modal-actions">
-      <button class="btn-secondary" id="detail-cancel">Abbrechen</button>
-      <button class="btn-primary" id="detail-save">Speichern</button>
-    </div>
+<!-- ── THE SHEET FOR ONE HOUSE ────────────────────────────────── -->
+<div id="detail-dialog" class="modal-backdrop sheet-backdrop hidden">
+  <div class="sheet" role="dialog" aria-labelledby="detail-title">
+    <h2 id="detail-title">Dieses Haus</h2>
+    <button class="answer" id="detail-visited" aria-pressed="false">
+      <span class="box"><i data-lucide="check"></i></span>
+      <span id="detail-visited-label"></span>
+    </button>
+    <textarea id="detail-comment" placeholder="Notiz zum Haus, für alle sichtbar" aria-label="Notiz zum Haus, für alle sichtbar"></textarea>
+    <button class="answer" id="detail-attention" aria-pressed="false">
+      <span class="box"><i data-lucide="check"></i></span>
+      <span>Wichtig</span>
+    </button>
+    <button class="btn-primary" id="detail-done">Fertig</button>
   </div>
 </div>
 

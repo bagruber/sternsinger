@@ -46,7 +46,7 @@ body.admin #map {
 }
 
 kbd {
-  font-family: 'JetBrains Mono', monospace;
+  font-variant-numeric: tabular-nums;
   font-size: 10px;
   color: var(--muted);
   border: 1px solid var(--border);
@@ -77,8 +77,8 @@ kbd {
 .tool svg { width: 16px; height: 16px; flex-shrink: 0; }
 .tool span { flex: 1; text-align: left; }
 .tool:hover { border-color: var(--muted); }
-.tool.active { background: var(--accent); border-color: var(--accent); color: #fff; }
-.tool.active kbd { color: #fff; border-color: rgba(255,255,255,0.45); }
+.tool.active { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.tool.active kbd { color: inherit; border-color: currentColor; opacity: 0.7; }
 
 #border-mode { display: flex; gap: 6px; margin-top: 10px; }
 #border-mode[hidden] { display: none; }
@@ -93,7 +93,7 @@ kbd {
   font-size: 13px;
   cursor: pointer;
 }
-#border-mode button.active { border-color: var(--accent); color: #fff; background: color-mix(in srgb, var(--accent) 22%, var(--surface)); }
+#border-mode button.active { border-color: var(--accent); background: var(--tint); font-weight: 600; }
 
 #tool-hint {
   margin-top: 10px;
@@ -113,7 +113,7 @@ kbd {
 }
 #brush-size[hidden] { display: none; }
 #brush-size input { accent-color: var(--accent); width: 100%; }
-#brush-size output { font-family: 'JetBrains Mono', monospace; font-size: 12px; text-align: right; color: var(--muted); }
+#brush-size output { font-variant-numeric: tabular-nums; font-size: 12px; text-align: right; color: var(--muted); }
 
 /* ── Targets ── */
 #target-list { display: flex; flex-direction: column; gap: 2px; }
@@ -137,12 +137,12 @@ kbd {
   width: 16px; height: 16px;
   border-radius: 4px;
   background: var(--swatch, transparent);
-  border: 1px solid rgba(255,255,255,0.25);
+  border: 1px solid var(--border);
 }
 .target.none .swatch { background: #fff; border-color: #1c1e26; outline: 1px solid var(--muted); }
 .target.uninhabited .swatch { background: transparent; border: 1px dashed var(--muted); }
 .target.inhabited .swatch { background: var(--muted); }
-.target .count { font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--muted); }
+.target .count { font-variant-numeric: tabular-nums; font-size: 12px; color: var(--muted); }
 .target.none .count { color: var(--text); }
 .target.sep { margin-top: 8px; }
 .target kbd { padding: 1px 0; }
@@ -227,14 +227,20 @@ kbd {
   align-items: center;
   gap: 8px 12px;
 }
-/* #undo-btn comes from style.css as a column for the phone bar. */
+/* #undo-btn comes from style.css as a filled column for the phone bar. */
 body.admin #undo-btn {
+  flex: none;
   flex-direction: row;
   gap: 8px;
+  height: auto;
   padding: 8px 10px;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 10px;
   font: inherit;
   color: var(--text);
 }
+body.admin #undo-btn svg { width: 16px; height: 16px; }
 body.admin #saves-btn {
   display: flex;
   align-items: center;
@@ -250,9 +256,10 @@ body.admin #saves-btn {
 body.admin #saves-btn svg { width: 16px; height: 16px; }
 body.admin #sync-chip {
   flex: 1 0 100%;
-  border: none;
+  height: auto;
   padding: 0;
   background: none;
+  color: var(--muted);
   white-space: normal;
   line-height: 1.3;
   cursor: default;
@@ -296,9 +303,9 @@ body.admin #sync-chip {
 #saves-status { min-height: 1.3em; margin: 10px 0 0; font-size: 13px; }
 .reset-row, .confirm-row { display: flex; flex-wrap: wrap; gap: 8px; }
 #confirm-text { margin: 0; line-height: 1.5; }
-#saves-dialog button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-#saves-dialog button.danger, #saves-dialog .reset-row button, #saves-list .drop { color: #ff8a7d; }
-#saves-dialog button.danger { border-color: #c0483c; }
+#saves-dialog button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+#saves-dialog button.danger, #saves-dialog .reset-row button, #saves-list .drop { color: var(--danger); }
+#saves-dialog button.danger { border-color: var(--danger); }
 
 /* ── Map ── */
 body.admin[data-tool="brush"] #map,

@@ -22,6 +22,7 @@ Kein Build, kein Framework: HTML, CSS und ES-Module, wie sie im Repo liegen.
 ```
 index.html, admin.html, dashboard.html
 css/
+assets/          Schrift (Atkinson Hyperlegible Next, liegt bei statt von Google zu kommen) und die Zeichnung vom Ministranten
 js/
   store.js       die Daten: halten, ändern, mit dem Server abgleichen
   buildings.js   Gebäude-Umrisse und was als „nicht bewohnt“ startet

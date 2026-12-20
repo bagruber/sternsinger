@@ -76,7 +76,7 @@ body.dashboard {
 
 .last-refresh {
   font-size: 11px;
-  font-family: 'JetBrains Mono', monospace;
+  font-variant-numeric: tabular-nums;
   color: var(--muted);
   margin-left: 6px;
 }
@@ -89,7 +89,7 @@ body.dashboard {
 }
 #dash-summary strong {
   color: var(--text);
-  font-family: 'JetBrains Mono', monospace;
+  font-variant-numeric: tabular-nums;
   font-size: 15px;
 }
 #dash-summary .err { color: #e74c3c; }
@@ -108,7 +108,7 @@ body.dashboard {
 .filter-group label {
   display: block;
   font-size: 11px;
-  font-family: 'JetBrains Mono', monospace;
+  font-variant-numeric: tabular-nums;
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: var(--muted);
@@ -135,7 +135,7 @@ body.dashboard {
 .pill.active {
   background: var(--pill-accent, var(--accent));
   border-color: transparent;
-  color: #fff;
+  color: var(--pill-ink, var(--on-accent));
 }
 .pill:hover:not(.active) { border-color: var(--accent); }
 
@@ -164,7 +164,7 @@ body.dashboard {
 
 .stat-block h2 {
   font-size: 12px;
-  font-family: 'JetBrains Mono', monospace;
+  font-variant-numeric: tabular-nums;
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: var(--muted);
@@ -183,7 +183,7 @@ body.dashboard {
 }
 
 .stat-block td.num {
-  font-family: 'JetBrains Mono', monospace;
+  font-variant-numeric: tabular-nums;
   text-align: right;
   width: 40px;
 }
@@ -226,7 +226,7 @@ body.dashboard {
 
 .amounts-header h2 {
   font-size: 12px;
-  font-family: 'JetBrains Mono', monospace;
+  font-variant-numeric: tabular-nums;
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: var(--muted);
@@ -240,7 +240,7 @@ body.dashboard {
 }
 #amounts-totals strong {
   color: var(--text);
-  font-family: 'JetBrains Mono', monospace;
+  font-variant-numeric: tabular-nums;
 }
 
 .amounts-table-wrap {
@@ -266,7 +266,7 @@ body.dashboard {
   background: var(--bg);
   color: var(--muted);
   font-weight: 500;
-  font-family: 'JetBrains Mono', monospace;
+  font-variant-numeric: tabular-nums;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   font-size: 10px;
@@ -287,7 +287,7 @@ body.dashboard {
 
 #amounts-table tfoot td {
   background: var(--bg);
-  font-family: 'JetBrains Mono', monospace;
+  font-variant-numeric: tabular-nums;
   font-weight: 600;
 }
 
@@ -303,7 +303,7 @@ body.dashboard {
   background: transparent;
   border: none;
   color: var(--text);
-  font-family: 'JetBrains Mono', monospace;
+  font-variant-numeric: tabular-nums;
   font-size: 12px;
   text-align: right;
   padding: 4px;
@@ -323,7 +323,7 @@ body.dashboard {
 .notes-btn svg { width: 12px; height: 12px; }
 
 .row-total, .col-total {
-  font-family: 'JetBrains Mono', monospace;
+  font-variant-numeric: tabular-nums;
   background: var(--bg);
   font-weight: 600;
 }
@@ -414,7 +414,7 @@ body.dashboard {
   }
   .mobile-card h2 {
     font-size: 11px;
-    font-family: 'JetBrains Mono', monospace;
+    font-variant-numeric: tabular-nums;
     text-transform: uppercase;
     letter-spacing: 0.08em;
     color: var(--muted);
@@ -427,7 +427,7 @@ body.dashboard {
     gap: 16px;
   }
   .overall-big {
-    font-family: 'JetBrains Mono', monospace;
+    font-variant-numeric: tabular-nums;
     font-size: 44px;
     font-weight: 700;
     color: var(--accent);
@@ -447,7 +447,7 @@ body.dashboard {
   }
   .overall-meta strong {
     color: var(--text);
-    font-family: 'JetBrains Mono', monospace;
+    font-variant-numeric: tabular-nums;
     font-size: 15px;
   }
 
@@ -461,12 +461,12 @@ body.dashboard {
   }
   .mp-label { font-size: 13px; }
   .mp-num {
-    font-family: 'JetBrains Mono', monospace;
+    font-variant-numeric: tabular-nums;
     font-size: 12px;
     color: var(--muted);
   }
   .mp-pct {
-    font-family: 'JetBrains Mono', monospace;
+    font-variant-numeric: tabular-nums;
     font-size: 12px;
     color: var(--text);
     min-width: 36px;

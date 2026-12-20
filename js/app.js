@@ -19,7 +19,7 @@ const ANNEX_OF_HOUSE_M = 45;
 const ANNEX_UNASSIGNED_M = 25;
 
 // ─── State ───────────────────────────────────────────────────────────────────
-let mode = "idle";          // idle | brush | erase | detail
+let mode = "idle";          // idle | brush | erase
 let currentDay = 1;
 let currentPeriod = localStorage.getItem("currentPeriod") || "morning";
 let groupId = "";
@@ -36,6 +36,7 @@ let buildings = [];
 const layersById = new Map();
 let culler;
 let borders;                    // the border line, once there is a border to show
+let tapTimer;                   // a tap on a house, waiting to see whether a second one follows
 
 const own = (id) => state.annotations.get(annKey(id, groupId));
 
@@ -71,6 +72,8 @@ function setupGroup() {
   }
 }
 function showGroupModal() {
+  // Without a group there is no map to go back to.
+  document.getElementById("group-back").classList.toggle("hidden", !groupId);
   document.getElementById("group-modal").classList.remove("hidden");
 }
 function renderGroupList() {
@@ -104,6 +107,7 @@ function setGroup(name) {
   deriveFromState();
 }
 document.getElementById("group-chip").addEventListener("click", showGroupModal);
+document.getElementById("group-back").addEventListener("click", () => document.getElementById("group-modal").classList.add("hidden"));
 
 // ─── Day picker ──────────────────────────────────────────────────────────────
 function renderDayPicker() {
@@ -114,6 +118,7 @@ function renderDayPicker() {
     b.className = "day-btn" + (d.n === currentDay ? " active" : "");
     b.dataset.day = d.n;
     b.style.setProperty("--day-color", d.color);
+    b.style.setProperty("--day-ink", inkOn(d.color));
     b.textContent = d.n;
     b.addEventListener("click", () => {
       currentDay = d.n;
@@ -174,6 +179,12 @@ async function showBorders() {
 const mix = (a, b, t) => "#" + [1, 3, 5].map(i =>
   Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - t) + parseInt(b.slice(i, i + 2), 16) * t).toString(16).padStart(2, "0")
 ).join("");
+
+/** Black or white, whichever reads better on the colour. */
+const inkOn = (hex) => {
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+  return 0.299 * r + 0.587 * g + 0.114 * b > 110 ? "#1c1e26" : "#fff";
+};
 
 function isAllowed(buildingId) {
   // Before any territories are configured, fall back to allowing everything
@@ -291,64 +302,30 @@ const brush = setupBrush(map, {
   onZoomBlocked: () => showToast(`Zoom näher heran (mind. Stufe ${MIN_ZOOM})`),
 });
 
-// Detail mode still wants map dragging disabled so single-tap selects
-// a building cleanly. The brush helper only governs brush/erase, so
-// we override the drag policy here for the broader "edit mode" set.
-function applyMapDragPolicy() {
-  if (mode === "detail") map.dragging.disable();
-  else brush.refreshDragPolicy();
-}
-
-// ─── Detail dialog ───────────────────────────────────────────────────────────
+// ─── The sheet for one house ─────────────────────────────────────────────────
 function openDetailDialog(id) {
   const dlg = document.getElementById("detail-dialog");
   const ann = own(id) || null;
+  // "Besucht" stands for the visit already recorded, or sets one for the day
+  // and half day chosen in the bar.
+  const visit = ann?.color
+    ? { day: ann.day, period: ann.period, color: ann.color }
+    : { day: currentDay, period: currentPeriod, color: DAYS.find(d => d.n === currentDay).color };
+  const draft = { visited: !!ann?.color, is_attention: ann?.is_attention ?? false };
 
-  // Local working copy (committed on Save).
-  const draft = {
-    color:        ann?.color ?? null,
-    is_attention: ann?.is_attention ?? false,
+  const visited = document.getElementById("detail-visited");
+  const attention = document.getElementById("detail-attention");
+  visited.style.setProperty("--day-color", visit.color);
+  visited.style.setProperty("--day-ink", inkOn(visit.color));
+  document.getElementById("detail-visited-label").textContent =
+    `Besucht · Tag ${visit.day}, ${visit.period === "morning" ? "vor Mittag" : "nach Mittag"}`;
+  const show = () => {
+    visited.setAttribute("aria-pressed", draft.visited);
+    attention.setAttribute("aria-pressed", draft.is_attention);
   };
-
-  // Color buttons (5 options: keine + 4 days).
-  const colorContainer = document.getElementById("detail-colors");
-  colorContainer.innerHTML = "";
-  const noneBtn = document.createElement("button");
-  noneBtn.className = "detail-color none" + (draft.color === null ? " active" : "");
-  noneBtn.textContent = "Keine";
-  noneBtn.addEventListener("click", () => {
-    draft.color = null;
-    refreshColors();
-  });
-  colorContainer.appendChild(noneBtn);
-  DAYS.forEach(d => {
-    const b = document.createElement("button");
-    b.className = "detail-color" + (draft.color === d.color ? " active" : "");
-    b.style.setProperty("--day-color", d.color);
-    b.textContent = d.n;
-    b.addEventListener("click", () => {
-      draft.color = d.color;
-      refreshColors();
-    });
-    colorContainer.appendChild(b);
-  });
-  function refreshColors() {
-    [...colorContainer.children].forEach(child => {
-      const isNone = child.classList.contains("none");
-      const matches = isNone ? draft.color === null : child.style.getPropertyValue("--day-color") === draft.color;
-      child.classList.toggle("active", matches);
-    });
-  }
-
-  // Tag toggles.
-  document.querySelectorAll(".tag-toggle").forEach(btn => {
-    const key = btn.dataset.tag;
-    btn.classList.toggle("active", !!draft[key]);
-    btn.onclick = () => {
-      draft[key] = !draft[key];
-      btn.classList.toggle("active", draft[key]);
-    };
-  });
+  visited.onclick = () => { draft.visited = !draft.visited; show(); };
+  attention.onclick = () => { draft.is_attention = !draft.is_attention; show(); };
+  show();
 
   // The note belongs to the building, not to this group: the admin and
   // every group that may paint here read and edit the same text.
@@ -357,23 +334,27 @@ function openDetailDialog(id) {
 
   dlg.classList.remove("hidden");
 
-  document.getElementById("detail-save").onclick = () => {
-    saveDetail(id, ann, draft, ta.value.trim() || null);
+  // What the sheet shows when it closes is what is saved, whichever way it
+  // closes. "Rückgängig" takes it back.
+  const close = () => {
     dlg.classList.add("hidden");
+    saveDetail(id, ann, visit, draft, ta.value.trim() || null);
   };
-  document.getElementById("detail-cancel").onclick = () => dlg.classList.add("hidden");
+  document.getElementById("detail-done").onclick = close;
+  dlg.onclick = (e) => { if (e.target === dlg) close(); };
 }
 
-function saveDetail(id, prev, draft, note) {
+function saveDetail(id, prev, visit, draft, note) {
   const ops = [];
-  if (!draft.color && !draft.is_attention) {
+  if (!draft.visited && !draft.is_attention) {
     if (prev) ops.push({ op: "unmark", building_id: id, group_id: groupId });
-  } else if (!prev || prev.color !== draft.color || prev.is_attention !== draft.is_attention) {
+  } else if (!prev || !!prev.color !== draft.visited || prev.is_attention !== draft.is_attention) {
     ops.push({
       op: "mark", building_id: id, group_id: groupId,
-      // Keep the day it was first marked on; a new mark gets today's.
-      day: prev?.day ?? currentDay, period: prev?.period ?? currentPeriod,
-      color: draft.color, is_attention: draft.is_attention
+      // A visit carries its own day; a "!" alone keeps the day it was set on.
+      day: draft.visited ? visit.day : prev?.day ?? currentDay,
+      period: draft.visited ? visit.period : prev?.period ?? currentPeriod,
+      color: draft.visited ? visit.color : null, is_attention: draft.is_attention
     });
   }
   if (note !== facts(id).note) ops.push({ op: "note", building_id: id, note });
@@ -499,19 +480,26 @@ document.getElementById("overview-btn").addEventListener("click", async () => {
 // Buildings nobody lives in count on neither side.
 function updateProgress() {
   const el = document.getElementById("progress-chip");
+  const perColor = new Map();
   let denom = 0, num = 0;
   for (const b of buildings) {
     const g = facts(b.id).group_id;
     if (!g || !allowedGroups.has(g) || !isInhabited(b.id)) continue;
     denom++;
-    if (own(b.id)?.color) num++;
+    const color = own(b.id)?.color;
+    if (!color) continue;
+    num++;
+    perColor.set(color, (perColor.get(color) ?? 0) + 1);
   }
-  if (!denom) { el.classList.add("hidden"); return; }
-  el.classList.remove("hidden");
-  const pct = Math.round((100 * num) / denom);
-  // Split into two spans; CSS handles the layout (inline with dot
-  // separator on wide screens, stacked two-line on narrow phones).
-  el.innerHTML = `<span class="primary">${pct}%</span><span class="secondary">${num}/${denom}</span>`;
+  el.classList.toggle("hidden", !denom);
+  el.textContent = `${num} von ${denom}`;
+  // The line under the name: one stretch per day, as long as its share of the territory.
+  document.getElementById("progress-bar").replaceChildren(...DAYS.filter(d => perColor.has(d.color)).map(d => {
+    const part = document.createElement("i");
+    part.style.width = `${100 * perColor.get(d.color) / denom}%`;
+    part.style.background = d.color;
+    return part;
+  }));
 }
 
 // ─── Undo ────────────────────────────────────────────────────────────────────
@@ -530,7 +518,7 @@ document.querySelectorAll(".mode-btn").forEach(btn => {
     mode = btn.dataset.mode;
     document.querySelectorAll(".mode-btn").forEach(b => b.classList.remove("active"));
     btn.classList.add("active");
-    applyMapDragPolicy();
+    brush.refreshDragPolicy();
     document.body.classList.toggle("edit-mode", isEditMode());
   });
 });
@@ -546,6 +534,7 @@ document.querySelectorAll(".period-btn").forEach(btn => {
   });
 });
 
+map.on("dblclick", () => clearTimeout(tapTimer));
 map.on("zoom", () => {
   const w = document.getElementById("zoom-warning");
   w.classList.toggle("hidden", map.getZoom() >= MIN_ZOOM || !isEditMode());
@@ -596,12 +585,16 @@ function keyFromLink() {
     styleFor: buildingStyle,
     onLayerCreated: (id, layer) => {
       layer.on("click", () => {
-        if (mode !== "detail") return;
-        if (map.getZoom() < MIN_ZOOM) {
-          showToast(`Zoom näher heran (mind. Stufe ${MIN_ZOOM})`);
-          return;
-        }
-        openDetailDialog(id);
+        if (mode !== "idle") return;
+        // Two taps zoom the map. Only a tap that stays alone is meant for the house.
+        clearTimeout(tapTimer);
+        tapTimer = setTimeout(() => {
+          if (map.getZoom() < MIN_ZOOM) {
+            showToast(`Zoom näher heran (mind. Stufe ${MIN_ZOOM})`);
+            return;
+          }
+          openDetailDialog(id);
+        }, 250);
       });
       bindBadge(id, layer);
     },
@@ -610,5 +603,5 @@ function keyFromLink() {
   });
   renderGroupList();   // the groups come with the state
   setupGroup();
-  applyMapDragPolicy();
+  brush.refreshDragPolicy();
 })();

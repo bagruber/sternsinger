@@ -6,7 +6,18 @@
 
 const W = 1080, H = 1350;
 const PAPER = "#f6f3ec", INK = "#1c1e26", SOFT = "#77746b", OPEN = "#dbd6ca", EARLIER = "#a39e92";
-const MAP = { x: 60, y: 600, w: 960, h: 600 };
+const MAP = { x: 60, y: 596, w: 960, h: 610 };
+const FONT = '"Atkinson Hyperlegible Next", sans-serif';
+// The altar server with the candle, top right beside the group's name.
+const FIGURE = { h: 300, w: 300 * 704 / 739, y: 46 };
+
+/** The drawing, or null where it cannot be fetched: the picture works without it. */
+const loadFigure = () => new Promise(resolve => {
+  const img = new Image();
+  img.onload = () => resolve(img);
+  img.onerror = () => resolve(null);
+  img.src = new URL("../assets/ministrant.svg", import.meta.url);
+});
 
 /**
  * @typedef {Object} Sharepic
@@ -23,7 +34,7 @@ const MAP = { x: 60, y: 600, w: 960, h: 600 };
 /** @param {Sharepic} d  @returns {Promise<HTMLCanvasElement>} */
 export async function drawSharepic(d) {
   // Canvas text falls back silently if the web fonts are not in yet.
-  await Promise.all(['700 96px "DM Sans"', '500 30px "DM Sans"', '700 88px "JetBrains Mono"'].map(f => document.fonts.load(f))).catch(() => {});
+  const [figure] = await Promise.all([loadFigure(), document.fonts.load(`800 96px ${FONT}`).catch(() => {})]);
   const canvas = document.createElement("canvas");
   canvas.width = W;
   canvas.height = H;
@@ -35,33 +46,37 @@ export async function drawSharepic(d) {
   c.fillRect(60, 72, 96, 12);
   c.textBaseline = "alphabetic";
   c.fillStyle = SOFT;
-  c.font = '500 30px "DM Sans", sans-serif';
+  c.font = `500 30px ${FONT}`;
   c.fillText(`Sternsinger · ${d.kicker}`, 60, 132);
-  c.textAlign = "right";
-  c.fillText(d.date, W - 60, 132);
-  c.textAlign = "left";
+  c.fillText(d.date, 60, 172);
+
+  const figureX = W - 60 - FIGURE.w;
+  if (figure) c.drawImage(figure, figureX, FIGURE.y, FIGURE.w, FIGURE.h);
 
   c.fillStyle = INK;
+  const room = (figure ? figureX - 24 : W - 60) - 60;
   let size = 104;
-  do { c.font = `700 ${size}px "DM Sans", sans-serif`; size -= 6; } while (c.measureText(d.title).width > W - 120 && size > 40);
-  c.fillText(d.title, 60, 252);
+  do { c.font = `800 ${size}px ${FONT}`; size -= 4; } while (c.measureText(d.title).width > room && size > 40);
+  c.fillText(d.title, 60, 290);
 
+  // One size for all three, set by the widest of them.
+  let s = 92;
+  do { s -= 4; c.font = `800 ${s}px ${FONT}`; } while (d.figures.some(f => c.measureText(f.value).width > 300) && s > 36);
   d.figures.forEach((f, i) => {
     const x = 60 + i * 330;
     c.fillStyle = INK;
-    let s = 88;
-    do { c.font = `700 ${s}px "JetBrains Mono", monospace`; s -= 4; } while (c.measureText(f.value).width > 300 && s > 36);
-    c.fillText(f.value, x, 420);
+    c.font = `800 ${s}px ${FONT}`;
+    c.fillText(f.value, x, 440);
     c.fillStyle = SOFT;
-    c.font = '500 30px "DM Sans", sans-serif';
-    c.fillText(f.label, x, 468);
+    c.font = `500 30px ${FONT}`;
+    c.fillText(f.label, x, 488);
   });
 
-  c.strokeStyle = "#d9d4c7";
-  c.lineWidth = 2;
+  c.strokeStyle = INK;
+  c.lineWidth = 3;
   c.beginPath();
-  c.moveTo(60, 530);
-  c.lineTo(W - 60, 530);
+  c.moveTo(60, 540);
+  c.lineTo(W - 60, 540);
   c.stroke();
 
   // The territory, fitted into the map box. Metres east and south, so shapes keep their proportions.
@@ -96,7 +111,7 @@ export async function drawSharepic(d) {
     c.fillRect(x, H - 86, 26, 26);
     if (stroke) { c.strokeStyle = INK; c.lineWidth = 1.5; c.strokeRect(x, H - 86, 26, 26); }
     c.fillStyle = SOFT;
-    c.font = '500 26px "DM Sans", sans-serif';
+    c.font = `500 26px ${FONT}`;
     c.fillText(label, x + 38, H - 64);
     x += 38 + c.measureText(label).width + 44;
   };
@@ -105,7 +120,7 @@ export async function drawSharepic(d) {
   key(OPEN, "noch offen", false);
   c.textAlign = "right";
   c.fillStyle = "#a8a498";
-  c.font = '400 20px "DM Sans", sans-serif';
+  c.font = `400 20px ${FONT}`;
   c.fillText("Gebäude © OpenStreetMap-Mitwirkende", W - 60, H - 30);
   return canvas;
 }

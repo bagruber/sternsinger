@@ -45,7 +45,7 @@ function makePill(text, active, color, onClick) {
   const b = document.createElement("button");
   b.className = "pill" + (active ? " active" : "");
   b.textContent = text;
-  if (color) b.style.setProperty("--pill-accent", color);
+  if (color) { b.style.setProperty("--pill-accent", color); b.style.setProperty("--pill-ink", "#fff"); }
   b.addEventListener("click", onClick);
   return b;
 }

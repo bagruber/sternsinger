@@ -39,7 +39,7 @@ jobs:
       - name: Auslieferung zusammenstellen
         run: |
           mkdir dist
-          cp -r .htaccess index.html admin.html dashboard.html css js data api dist/
+          cp -r .htaccess index.html admin.html dashboard.html css js assets data api dist/
 
       - name: SSH einrichten
         env:
